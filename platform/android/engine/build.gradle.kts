@@ -8,7 +8,7 @@ plugins {
     `maven-publish`
 }
 
-val opensslVersion = "3.5.7"
+val opensslVersion = "3.5.9"
 val androidNdkVersion = "29.0.14206865"
 val engineRepository = rootProject.layout.projectDirectory.dir("../..")
 val opensslOutput = rootProject.layout.projectDirectory.dir(".deps/openssl-$opensslVersion")
@@ -17,6 +17,7 @@ val prepareAndroidOpenSsl = rootProject.tasks.register<Exec>("prepareAndroidOpen
     group = "build setup"
     description = "Builds pinned static OpenSSL libraries for every Android ABI"
     inputs.file(engineRepository.file("scripts/build-android-openssl.sh"))
+    inputs.file(engineRepository.file("cmake/patches/openssl-3.5.9-reproducible-buildinfo.patch"))
     inputs.property("opensslVersion", opensslVersion)
     outputs.dirs(
         listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").map { abi ->
@@ -67,9 +68,16 @@ val prepareAndroidLicenseResources = tasks.register<Sync>("prepareAndroidLicense
 group = "com.nuvio"
 version = "0.1.7"
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 extensions.configure<LibraryExtension> {
     namespace = "com.nuvio.engine"
     compileSdk = 36
+    buildToolsVersion = "36.0.0"
     ndkVersion = androidNdkVersion
 
     defaultConfig {
@@ -87,7 +95,16 @@ extensions.configure<LibraryExtension> {
                     "-DNUVIO_ENGINE_ENABLE_LIBTORRENT=ON",
                     "-DNUVIO_ENGINE_BUILD_SHARED=ON",
                     "-DNUVIO_ENGINE_BUILD_TESTS=OFF",
+                    "-DCMAKE_JOB_POOLS=compile=${System.getenv("NUVIO_BUILD_JOBS") ?: "2"};link=1",
+                    "-DCMAKE_JOB_POOL_COMPILE=compile",
+                    "-DCMAKE_JOB_POOL_LINK=link",
                 )
+                System.getenv("NUVIO_ANDROID_DEPS_ROOT")?.let { deps ->
+                    arguments += listOf(
+                        "-DFETCHCONTENT_SOURCE_DIR_NUVIO_BOOST=$deps/boost_1_86_0",
+                        "-DFETCHCONTENT_SOURCE_DIR_NUVIO_LIBTORRENT=$deps/libtorrent-rasterbar-2.0.16",
+                    )
+                }
                 targets += "nuvio_engine"
             }
         }
@@ -147,6 +164,11 @@ tasks.configureEach {
     if (name.startsWith("process") && name.endsWith("JavaRes")) {
         dependsOn(prepareAndroidLicenseResources)
     }
+}
+
+tasks.withType<AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
 
 dependencies {

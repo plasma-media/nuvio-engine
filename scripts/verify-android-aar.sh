@@ -104,11 +104,15 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
 
     binary_strings="$temporary/$abi.strings"
     "$strings_tool" "$library" > "$binary_strings"
-    if ! rg -q '^OpenSSL 3\.5\.7 ' "$binary_strings"; then
-        echo "$abi does not contain the pinned OpenSSL 3.5.7 provider" >&2
+    if ! rg -q '^OpenSSL 3\.5\.9 ' "$binary_strings"; then
+        echo "$abi does not contain the pinned OpenSSL 3.5.9 provider" >&2
         exit 1
     fi
-    if rg -q '/nuvio-openssl-|/var/folders/' "$binary_strings"; then
+    if ! rg -q 'libtorrent/2\.0\.16' "$binary_strings"; then
+        echo "$abi does not contain the pinned libtorrent 2.0.16 backend" >&2
+        exit 1
+    fi
+    if rg -q '/nuvio-openssl-|/var/folders/|/reproducible-android/run-|/home/alternativ/' "$binary_strings"; then
         echo "$abi leaks an OpenSSL build-machine path" >&2
         exit 1
     fi

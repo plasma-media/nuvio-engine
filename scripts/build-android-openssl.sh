@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-openssl_version=3.5.7
-openssl_sha256=a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795478400}
+export TZ=UTC LC_ALL=C
+
+openssl_version=3.5.9
+openssl_sha256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 openssl_url="https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz"
 text_template_version=1.61
 text_template_sha256=a295ea7d1ef241ae2640c1f7864b628f8e6f99ec14fb1da781b2f5f2168dcf09
 text_template_url="https://cpan.metacpan.org/authors/id/M/MS/MSCHOUT/Text-Template-${text_template_version}.tar.gz"
 libtorrent_license_sha256=34c359bb2297512ec3de21952ac668f1d981514fd63361ffdcca85294127ef6b
-libtorrent_license_url=https://raw.githubusercontent.com/arvidn/libtorrent/740a0b9aeabe00e762cc0efe4a0f27593db2550b/LICENSE
+libtorrent_license_url=https://raw.githubusercontent.com/arvidn/libtorrent/0a49da5d07a961b8f3e423a3a2ca83517ad8b37d/LICENSE
 try_signal_license_sha256=18a7c1435a7a7ebc120a181c7309d0d7dfcbec76be4950ff23c9aa37f9c93725
 try_signal_license_url=https://raw.githubusercontent.com/arvidn/try_signal/105cce59972f925a33aa6b1c3109e4cd3caf583d/LICENSE
 boost_license_sha256=c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566
@@ -102,6 +105,14 @@ source_root="$output_root/src/openssl-${openssl_version}"
 if [[ ! -f "$source_root/Configure" ]]; then
     tar -xzf "$archive" -C "$output_root/src"
 fi
+buildinfo_patch="$(cd "$(dirname "$0")/.." && pwd)/cmake/patches/openssl-3.5.9-reproducible-buildinfo.patch"
+if [[ ! -d "$source_root/.git" ]]; then
+    git -C "$source_root" init --quiet
+fi
+if ! git -C "$source_root" apply --reverse --check --unidiff-zero "$buildinfo_patch" 2>/dev/null; then
+    git -C "$source_root" apply --unidiff-zero "$buildinfo_patch"
+fi
+git -C "$source_root" apply --reverse --check --unidiff-zero "$buildinfo_patch"
 
 if [[ -n "${NUVIO_BUILD_JOBS:-}" ]]; then
     jobs=$NUVIO_BUILD_JOBS
@@ -119,6 +130,7 @@ targets=(android-arm android-arm64 android-x86 android-x86_64)
 export ANDROID_NDK_ROOT="$ndk_root"
 export PATH="$toolchain:$PATH"
 runtime_prefix=/nuvio-engine/openssl
+build_fingerprint="$openssl_sha256:$(file_sha256 "$0"):$(file_sha256 "$buildinfo_patch")"
 
 for index in "${!abis[@]}"; do
     abi=${abis[$index]}
@@ -127,7 +139,7 @@ for index in "${!abis[@]}"; do
     install_directory="$output_root/install/$abi"
     marker="$install_directory/.nuvio-openssl-${openssl_version}-v2"
     if [[ -f "$marker" \
-        && "$(<"$marker")" == "$openssl_sha256" \
+        && "$(<"$marker")" == "$build_fingerprint" \
         && -f "$install_directory/include/openssl/ssl.h" \
         && -f "$install_directory/lib/libssl.a" \
         && -f "$install_directory/lib/libcrypto.a" ]]; then
@@ -156,6 +168,10 @@ for index in "${!abis[@]}"; do
             no-comp \
             no-zlib \
             no-zstd \
+            "-ffile-prefix-map=$output_root=/usr/src/openssl" \
+            "-ffile-prefix-map=$real_output_root=/usr/src/openssl" \
+            "-fdebug-prefix-map=$output_root=/usr/src/openssl" \
+            "-fdebug-prefix-map=$real_output_root=/usr/src/openssl" \
             -Wno-macro-redefined
         make -s -j"$jobs" build_sw
         make -s install_sw DESTDIR="$build_directory/stage"
@@ -166,7 +182,7 @@ for index in "${!abis[@]}"; do
     cmake -E copy_directory \
         "$build_directory/stage$runtime_prefix" \
         "$install_directory"
-    printf '%s\n' "$openssl_sha256" > "$marker"
+    printf '%s\n' "$build_fingerprint" > "$marker"
 done
 
 echo "built OpenSSL ${openssl_version} for ${abis[*]}"

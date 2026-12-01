@@ -1,0 +1,11 @@
+diff --git a/util/mkbuildinf.pl b/util/mkbuildinf.pl
+--- a/util/mkbuildinf.pl
++++ b/util/mkbuildinf.pl
+@@ -14,1 +14,7 @@
+ my $cflags = join(' ', @ARGV);
++# These flags map host paths for the compiler; don't embed their host-side
++# operands back into the binary's human-readable compiler description.
++$cflags =~ s/-f(?:file|debug)-prefix-map=\S+\s*//g;
++if (defined $ENV{'ANDROID_NDK_ROOT'}) {
++    $cflags =~ s/\Q$ENV{'ANDROID_NDK_ROOT'}\E/\/opt\/android-ndk/g;
++}

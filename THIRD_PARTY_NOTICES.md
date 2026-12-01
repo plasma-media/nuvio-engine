@@ -7,13 +7,18 @@ Nuvio Engine itself is GPL-3.0-or-later. The complete project license is in `LIC
 Nuvio Engine uses libtorrent as its BitTorrent protocol implementation.
 
 - Project: https://github.com/arvidn/libtorrent
-- Pinned release: 2.0.12 stable
-- Pinned commit: `740a0b9aeabe00e762cc0efe4a0f27593db2550b`
+- Android pinned release: 2.0.16 stable
+- Android pinned commit: `0a49da5d07a961b8f3e423a3a2ca83517ad8b37d`
+- Android release archive SHA-256: `8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b` (includes try_signal)
+- Other platforms retain 2.0.12, commit `740a0b9aeabe00e762cc0efe4a0f27593db2550b`
 - License: BSD 3-Clause
 
 The source is fetched only when the optional protocol backend build is enabled. No libtorrent source or binary is committed to this repository. Android, Apple, Linux, and Windows packages reproduce libtorrent's combined license and bundled third-party notices, plus the license for its exact `try_signal` submodule.
 
 Nuvio carries source patches for bounds checking of macOS/BSD routing-table messages and for loading the application-supplied TLS trust bundle during session startup. These patches remain covered by libtorrent's BSD 3-Clause license.
+
+Android rebases the existing Nuvio integration, storage and streaming patches
+with context onto 2.0.16 in `cmake/patches/libtorrent-2.0.16-nuvio.patch`.
 
 ## Boost
 
@@ -30,11 +35,15 @@ Android, Apple, Linux, and Windows distributions package the complete Boost Soft
 Android, Apple, Linux, and Windows release binaries statically link a source-built OpenSSL TLS provider.
 
 - Project: https://www.openssl.org/
-- Pinned release: `3.5.7` LTS
-- Archive SHA-256: `a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8`
+- Android pinned release: `3.5.9` LTS
+- Android archive SHA-256: `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`
+- Other platforms retain `3.5.7` LTS, archive SHA-256 `a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8`
 - License: Apache License 2.0
 
 No OpenSSL source or binary is committed to this repository. Platform builds verify the source archive checksum and build private static libraries for each architecture. Android, Linux, and Windows hide those symbols in their shared libraries; Apple merges the provider into each XCFramework archive. Every distribution includes the complete OpenSSL license.
+
+Android patches OpenSSL's build-information generator to remove build-directory
+paths from the embedded compiler description; this patch remains Apache-2.0.
 
 ## Text::Template
 

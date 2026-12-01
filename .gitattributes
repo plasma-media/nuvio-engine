@@ -1,0 +1,2 @@
+# Unified patches need literal context prefixes, including space+tab and blank lines.
+cmake/patches/*.patch -whitespace

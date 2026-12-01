@@ -42,6 +42,14 @@ function(nuvio_engine_add_libtorrent)
     set(CMAKE_POLICY_DEFAULT_CMP0167 OLD)
     set(CMAKE_POLICY_DEFAULT_CMP0183 OLD)
 
+    if(ANDROID)
+        # Release archive includes try_signal; checksum covers the complete tree.
+        FetchContent_Declare(nuvio_libtorrent
+            URL https://github.com/arvidn/libtorrent/releases/download/v2.0.16/libtorrent-rasterbar-2.0.16.tar.gz
+            URL_HASH SHA256=8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+    else()
     FetchContent_Declare(
         nuvio_libtorrent
         GIT_REPOSITORY https://github.com/arvidn/libtorrent.git
@@ -54,9 +62,17 @@ function(nuvio_engine_add_libtorrent)
         GIT_SUBMODULES deps/try_signal
         GIT_SUBMODULES_RECURSE FALSE
     )
+    endif()
     FetchContent_GetProperties(nuvio_libtorrent)
     if(NOT nuvio_libtorrent_POPULATED)
         FetchContent_Populate(nuvio_libtorrent)
+    endif()
+    # git apply otherwise treats an archive nested in our worktree as a path
+    # prefix in the parent Git repository and can silently skip every patch.
+    if(NOT EXISTS "${nuvio_libtorrent_SOURCE_DIR}/.git")
+        execute_process(COMMAND git init --quiet
+            WORKING_DIRECTORY "${nuvio_libtorrent_SOURCE_DIR}"
+            COMMAND_ERROR_IS_FATAL ANY)
     endif()
 
     set(
@@ -116,6 +132,15 @@ function(nuvio_engine_add_libtorrent)
         "Pieces left behind by a seek"
         "nuvio_set_sparse"
     )
+    set(nuvio_patch_options --unidiff-zero)
+    if(ANDROID)
+        # Rebased with context onto 2.0.16; zero-context insertions from 2.0.12
+        # can otherwise land inside unrelated declarations after upstream edits.
+        set(nuvio_libtorrent_patches "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.16-nuvio.patch")
+        set(nuvio_libtorrent_patch_files "include/libtorrent/settings_pack.hpp")
+        set(nuvio_libtorrent_patch_sentinels "nuvio_ssl_ca_bundle")
+        set(nuvio_patch_options)
+    endif()
     list(LENGTH nuvio_libtorrent_patches nuvio_libtorrent_patch_count)
     math(EXPR nuvio_libtorrent_last_patch "${nuvio_libtorrent_patch_count} - 1")
     foreach(nuvio_libtorrent_patch_index RANGE 0 ${nuvio_libtorrent_last_patch})
@@ -135,7 +160,7 @@ function(nuvio_engine_add_libtorrent)
         )
         if(nuvio_libtorrent_patch_position EQUAL -1)
             execute_process(
-                COMMAND git apply --unidiff-zero --check "${nuvio_libtorrent_patch}"
+                COMMAND git apply ${nuvio_patch_options} --check "${nuvio_libtorrent_patch}"
                 WORKING_DIRECTORY "${nuvio_libtorrent_SOURCE_DIR}"
                 RESULT_VARIABLE nuvio_libtorrent_patch_needed
                 OUTPUT_QUIET
@@ -150,10 +175,20 @@ function(nuvio_engine_add_libtorrent)
                 message(FATAL_ERROR "Pinned libtorrent patch does not apply: ${nuvio_libtorrent_patch_name}")
             endif()
             execute_process(
-                COMMAND git apply --unidiff-zero "${nuvio_libtorrent_patch}"
+                COMMAND git apply ${nuvio_patch_options} "${nuvio_libtorrent_patch}"
                 WORKING_DIRECTORY "${nuvio_libtorrent_SOURCE_DIR}"
                 COMMAND_ERROR_IS_FATAL ANY
             )
+            file(READ "${nuvio_libtorrent_SOURCE_DIR}/${nuvio_libtorrent_patch_file}" patched_source)
+            string(FIND "${patched_source}" "${nuvio_libtorrent_patch_sentinel}" applied_position)
+            if(applied_position EQUAL -1)
+                message(FATAL_ERROR "libtorrent patch was skipped: ${nuvio_libtorrent_patch}")
+            endif()
+        endif()
+        if(ANDROID)
+            execute_process(COMMAND git apply --reverse --check "${nuvio_libtorrent_patch}"
+                WORKING_DIRECTORY "${nuvio_libtorrent_SOURCE_DIR}"
+                COMMAND_ERROR_IS_FATAL ANY)
         endif()
     endforeach()
 

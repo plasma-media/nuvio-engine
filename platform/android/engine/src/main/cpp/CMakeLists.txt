@@ -4,18 +4,28 @@ project(nuvio_engine_android LANGUAGES C CXX)
 
 get_filename_component(NUVIO_ENGINE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../.." ABSOLUTE)
 
+# Apply to the core and all static dependencies, not just the JNI target.
+add_compile_options(
+    "-ffile-prefix-map=${NUVIO_ENGINE_ROOT}=/usr/src/nuvio-engine"
+    "-fdebug-prefix-map=${NUVIO_ENGINE_ROOT}=/usr/src/nuvio-engine"
+    "-fdebug-compilation-dir=/usr/src/nuvio-engine/build"
+)
+
 set(NUVIO_ENGINE_BUILD_SHARED ON CACHE BOOL "" FORCE)
 set(NUVIO_ENGINE_ENABLE_LIBTORRENT ON CACHE BOOL "" FORCE)
 set(NUVIO_ENGINE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
 set(NUVIO_OPENSSL_ROOT
-    "${NUVIO_ENGINE_ROOT}/platform/android/.deps/openssl-3.5.7/install/${ANDROID_ABI}"
+    "${NUVIO_ENGINE_ROOT}/platform/android/.deps/openssl-3.5.9/install/${ANDROID_ABI}"
 )
 set(OPENSSL_ROOT_DIR "${NUVIO_OPENSSL_ROOT}" CACHE PATH "" FORCE)
 set(OPENSSL_INCLUDE_DIR "${NUVIO_OPENSSL_ROOT}/include" CACHE PATH "" FORCE)
 set(OPENSSL_SSL_LIBRARY "${NUVIO_OPENSSL_ROOT}/lib/libssl.a" CACHE FILEPATH "" FORCE)
 set(OPENSSL_CRYPTO_LIBRARY "${NUVIO_OPENSSL_ROOT}/lib/libcrypto.a" CACHE FILEPATH "" FORCE)
 set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL "" FORCE)
+# FindOpenSSL must not append the host's pkg-config static dependencies
+# (e.g. brotli/zstd) when resolving our private Android OpenSSL archives.
+set(CMAKE_DISABLE_FIND_PACKAGE_PkgConfig TRUE)
 
 add_subdirectory("${NUVIO_ENGINE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/nuvio-engine-core")
 
