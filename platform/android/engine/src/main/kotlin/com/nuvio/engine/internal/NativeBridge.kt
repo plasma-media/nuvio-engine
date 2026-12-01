@@ -14,6 +14,7 @@ internal object NativeBridge {
         storageMode: Int,
         memoryStorageCapacityBytes: Long,
         listenPort: Int,
+        enablePortMapping: Boolean,
         uploadMode: Int,
         uploadLimitBytesPerSecond: Long,
         streamInactivityTimeoutMilliseconds: Int,

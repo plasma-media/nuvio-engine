@@ -33,6 +33,7 @@ public data class NuvioEngineConfig(
     val streamInactivityTimeoutMilliseconds: Int = 30_000,
     val warmTorrentTimeoutMilliseconds: Int = 60_000,
     val tlsCaBundle: File? = null,
+    val enablePortMapping: Boolean = true,
 ) {
     internal fun validate() {
         require(memoryCacheCapacityBytes >= 0) { "memory cache capacity must be non-negative" }

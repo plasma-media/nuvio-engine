@@ -9,7 +9,7 @@ class JnaNativeLayoutTest {
     fun stableAbiStructuresMatch64BitCLayout() {
         assertEquals(8, Native.POINTER_SIZE)
         assertEquals(8, Native.SIZE_T_SIZE)
-        assertEquals(96, NativeConfig().size())
+        assertEquals(104, NativeConfig().size())
         assertEquals(40, NativeTorrentRequest().size())
         assertEquals(960, NativeEventStructure().size())
         assertEquals(32, NativeStreamRequest().size())

@@ -307,6 +307,8 @@ NUVIO_TEST("default configuration creates and destroys an engine handle") {
         nuvio_engine_storage_mode(NUVIO_ENGINE_STORAGE_DISK)
     );
     NUVIO_EXPECT_EQ(config.memory_storage_capacity_bytes, std::uint64_t(256) * 1024 * 1024);
+    NUVIO_EXPECT_EQ(config.enable_port_mapping, 1U);
+    NUVIO_EXPECT_EQ(config.listen_port, 0);
     directories.apply(config);
 
     nuvio_engine* engine = nullptr;
@@ -2278,5 +2280,36 @@ NUVIO_TEST("concurrent distant HTTP ranges remain blocking until disconnect") {
     }
     NUVIO_EXPECT_TRUE(received_removed);
     nuvio_engine_destroy(engine);
+}
+#endif
+
+#if defined(NUVIO_ENGINE_EXPECT_LIBTORRENT)
+NUVIO_TEST("C API persists the BitTorrent port and rejects overlapping replacements") {
+    EngineTestDirectories directories;
+    nuvio_engine_config config;
+    nuvio_engine_config_init(&config);
+    directories.apply(config);
+    config.enable_port_mapping = 0;
+    nuvio_engine* first = nullptr;
+    NUVIO_EXPECT_EQ(nuvio_engine_create(&config, &first), NUVIO_ENGINE_STATUS_OK);
+    const auto destroy = [](nuvio_engine* value) { nuvio_engine_destroy(value); };
+    std::unique_ptr<nuvio_engine, decltype(destroy)> guard(first, destroy);
+    const auto path = directories.root() / "data/nuvio-engine-state/listen-port";
+    std::ifstream input(path);
+    unsigned port = 0;
+    input >> port;
+    NUVIO_EXPECT_TRUE(port > 0 && port <= 65535);
+    nuvio_engine* overlap = nullptr;
+    NUVIO_EXPECT_EQ(nuvio_engine_create(&config, &overlap), NUVIO_ENGINE_STATUS_INITIALIZATION_FAILED);
+    NUVIO_EXPECT_TRUE(overlap == nullptr);
+    guard.reset(); // the complete shutdown barrier precedes the replacement
+    config.listen_port = static_cast<std::uint16_t>(port);
+    nuvio_engine* second = nullptr;
+    NUVIO_EXPECT_EQ(nuvio_engine_create(&config, &second), NUVIO_ENGINE_STATUS_OK);
+    guard.reset(second);
+    std::ifstream saved(path);
+    unsigned reused = 0;
+    saved >> reused;
+    NUVIO_EXPECT_EQ(reused, port);
 }
 #endif

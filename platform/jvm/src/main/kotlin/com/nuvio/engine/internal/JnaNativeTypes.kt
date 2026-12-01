@@ -28,6 +28,7 @@ internal abstract class NativeStructure : Structure() {
     "torrentProfile",
     "storageMode",
     "memoryStorageCapacityBytes",
+    "enablePortMapping",
 )
 internal class NativeConfig : NativeStructure() {
     @JvmField var structSize: Int = 0
@@ -47,6 +48,7 @@ internal class NativeConfig : NativeStructure() {
     @JvmField var torrentProfile: Int = 0
     @JvmField var storageMode: Int = 0
     @JvmField var memoryStorageCapacityBytes: Long = 0
+    @JvmField var enablePortMapping: Int = 1
 }
 
 @Structure.FieldOrder(

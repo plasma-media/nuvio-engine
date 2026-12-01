@@ -20,6 +20,7 @@ add_executable(
     disk_cache_manager_test.cpp
     ${PROJECT_SOURCE_DIR}/src/cache/disk_cache_manager.cpp
     disk_cache_policy_integration_test.cpp
+    port_mapping_test.cpp
     engine_api_test.cpp
     file_selection_test.cpp
     ${PROJECT_SOURCE_DIR}/src/torrent/file_selection.cpp
@@ -35,7 +36,7 @@ add_executable(
 
 target_link_libraries(nuvio_engine_tests PRIVATE Nuvio::Engine)
 if(NUVIO_ENGINE_ENABLE_LIBTORRENT)
-    target_sources(nuvio_engine_tests PRIVATE libtorrent_piece_storage_test.cpp multi_stream_test.cpp)
+    target_sources(nuvio_engine_tests PRIVATE network_settings_test.cpp libtorrent_piece_storage_test.cpp multi_stream_test.cpp)
     target_link_libraries(nuvio_engine_tests PRIVATE torrent-rasterbar)
     if(APPLE)
         target_sources(

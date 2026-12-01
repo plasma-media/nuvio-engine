@@ -14,6 +14,18 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 python3 scripts/build-android-aar.py
 ```
 
+For a single development AAR (without the two-build SHA proof), the same pinned
+inputs and toolchain can be built and verified directly:
+
+```sh
+export ANDROID_HOME="$HOME/Android/Sdk"
+export NUVIO_BUILD_JOBS=4
+cd platform/android
+./gradlew --no-daemon --no-build-cache --max-workers=1 :engine:testReleaseUnitTest :engine:assembleRelease
+cd ../..
+scripts/verify-android-aar.sh platform/android/engine/build/outputs/aar/engine-release.aar
+```
+
 For a packaging/verification interruption after the first AAR is retained,
 `--resume-first` verifies that first artifact and builds only the second tree;
 it reuses no compiled native inputs. Start without this option for a fresh

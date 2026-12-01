@@ -1,5 +1,6 @@
 package com.nuvio.engine.internal
 
+import com.nuvio.engine.PersistentListenPort
 import com.nuvio.engine.NuvioEngineConfig
 import com.nuvio.engine.NuvioEngineException
 import com.nuvio.engine.NuvioEngineStats
@@ -34,7 +35,8 @@ internal class JnaNuvioNativeApi(
             this.cacheDirectory = cacheDirectory
             memoryCacheCapacityBytes = config.memoryCacheCapacityBytes
             diskCacheCapacityBytes = config.diskCacheCapacityBytes
-            listenPort = config.listenPort.toShort()
+            listenPort = PersistentListenPort.resolve(config).toShort()
+            enablePortMapping = if (config.enablePortMapping) 1 else 0
             uploadMode = config.uploadMode.nativeValue
             uploadLimitBytesPerSecond = config.uploadLimitBytesPerSecond
             streamInactivityTimeoutMilliseconds = config.streamInactivityTimeoutMilliseconds
