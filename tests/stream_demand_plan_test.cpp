@@ -265,3 +265,26 @@ NUVIO_TEST("no demands produce an empty plan") {
     NUVIO_EXPECT_TRUE(plan.pieces.empty());
     NUVIO_EXPECT_TRUE(plan.deadline_order.empty());
 }
+
+NUVIO_TEST("each URL retains its playback window and closing one removes only its pieces") {
+    auto video = demand(1, 4);
+    video.stream_id = "video";
+    auto episode = demand(2, 40);
+    episode.stream_id = "episode";
+    auto subtitle = demand(3, 0);
+    subtitle.stream_id = "subtitle";
+    subtitle.file_offset = 128 * mebibyte;
+    subtitle.file_size = mebibyte / 2;
+    subtitle.range = {0, subtitle.file_size - 1};
+    subtitle.media = false;
+    const auto plan = build_stream_demand_plan({video, episode, subtitle}, window);
+    NUVIO_EXPECT_EQ(priority_for(plan, 5), std::optional(PriorityClass::critical));
+    NUVIO_EXPECT_EQ(priority_for(plan, 41), std::optional(PriorityClass::critical));
+    NUVIO_EXPECT_EQ(priority_for(plan, 10), std::optional(PriorityClass::playback));
+    NUVIO_EXPECT_EQ(priority_for(plan, 46), std::optional(PriorityClass::playback));
+    NUVIO_EXPECT_EQ(priority_for(plan, 128), std::optional(PriorityClass::readahead));
+    const auto closed = build_stream_demand_plan({video, subtitle}, window);
+    NUVIO_EXPECT_TRUE(!priority_for(closed, 40).has_value());
+    NUVIO_EXPECT_EQ(priority_for(closed, 5), priority_for(plan, 5));
+    NUVIO_EXPECT_EQ(priority_for(closed, 128), priority_for(plan, 128));
+}

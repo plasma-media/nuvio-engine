@@ -35,7 +35,7 @@ add_executable(
 
 target_link_libraries(nuvio_engine_tests PRIVATE Nuvio::Engine)
 if(NUVIO_ENGINE_ENABLE_LIBTORRENT)
-    target_sources(nuvio_engine_tests PRIVATE libtorrent_piece_storage_test.cpp)
+    target_sources(nuvio_engine_tests PRIVATE libtorrent_piece_storage_test.cpp multi_stream_test.cpp)
     target_link_libraries(nuvio_engine_tests PRIVATE torrent-rasterbar)
     if(APPLE)
         target_sources(

@@ -23,6 +23,7 @@ enum class SelectionReason {
     largest_playable_file,
     largest_file,
     no_files,
+    invalid_index,
 };
 
 struct FileSelection {

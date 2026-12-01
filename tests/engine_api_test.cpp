@@ -12,6 +12,7 @@
 #include <fstream>
 #include <future>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <thread>
 
@@ -172,6 +173,91 @@ private:
 #endif
 
 }
+
+#if defined(NUVIO_ENGINE_EXPECT_LIBTORRENT)
+NUVIO_TEST("C API prepares two files concurrently and rejects an invalid explicit index") {
+    EngineTestDirectories directories;
+    std::string torrent = "d4:infod5:filesld6:lengthi32768e4:pathl9:video.mkveed6:lengthi4e4:pathl7:sub.srteee4:name6:bundle12:piece lengthi16384e6:pieces60:";
+    torrent.append(60, '\0');
+    torrent += "ee";
+    nuvio_engine_config config;
+    nuvio_engine_config_init(&config);
+    directories.apply(config);
+    nuvio_engine* engine = nullptr;
+    NUVIO_EXPECT_EQ(nuvio_engine_create(&config, &engine), NUVIO_ENGINE_STATUS_OK);
+    const auto deleter = [](nuvio_engine* value) { nuvio_engine_destroy(value); };
+    std::unique_ptr<nuvio_engine, decltype(deleter)> guard(engine, deleter);
+    nuvio_engine_torrent_request add;
+    nuvio_engine_torrent_request_init(&add);
+    add.source_type = NUVIO_ENGINE_TORRENT_SOURCE_DATA;
+    add.torrent_data = reinterpret_cast<const std::uint8_t*>(torrent.data());
+    add.torrent_data_size = torrent.size();
+    std::uint64_t request_id = 0;
+    NUVIO_EXPECT_EQ(nuvio_engine_add_torrent(engine, &add, &request_id), NUVIO_ENGINE_STATUS_OK);
+    const auto wait_event = [&](const auto predicate) {
+        nuvio_engine_event event;
+        nuvio_engine_event_init(&event);
+        for (int attempt = 0; attempt < 500; ++attempt) {
+            if (nuvio_engine_poll_event(engine, &event) == NUVIO_ENGINE_STATUS_OK && predicate(event)) {
+                return event;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        throw std::runtime_error("timed out waiting for multi-stream event");
+    };
+    const std::string id = wait_event([](const auto& event) {
+        return event.type == NUVIO_ENGINE_EVENT_TORRENT_METADATA_READY;
+    }).torrent_id;
+    nuvio_engine_stream_request prepare;
+    nuvio_engine_stream_request_init(&prepare);
+    prepare.torrent_id = id.c_str();
+    prepare.file_index = 9;
+    prepare.filename_hint = "video.mkv";
+    NUVIO_EXPECT_EQ(nuvio_engine_prepare_stream(engine, &prepare, &request_id), NUVIO_ENGINE_STATUS_OUT_OF_RANGE);
+    prepare.filename_hint = nullptr;
+    std::uint64_t first_request = 0;
+    std::uint64_t second_request = 0;
+    prepare.file_index = 0;
+    NUVIO_EXPECT_EQ(nuvio_engine_prepare_stream(engine, &prepare, &first_request), NUVIO_ENGINE_STATUS_OK);
+    prepare.file_index = 1;
+    NUVIO_EXPECT_EQ(nuvio_engine_prepare_stream(engine, &prepare, &second_request), NUVIO_ENGINE_STATUS_OK);
+    std::vector<std::string> streams;
+    std::vector<std::string> urls;
+    for (int count = 0; count < 2; ++count) {
+        const auto event = wait_event([&](const auto& value) {
+            return value.type == NUVIO_ENGINE_EVENT_STREAM_PREPARED &&
+                (value.request_id == first_request || value.request_id == second_request);
+        });
+        streams.emplace_back(event.stream_id);
+        urls.emplace_back(event.stream_url);
+    }
+    NUVIO_EXPECT_TRUE(streams[0] != streams[1]);
+    nuvio_engine_stats stats;
+    nuvio_engine_stats_init(&stats);
+    NUVIO_EXPECT_EQ(nuvio_engine_get_stats(engine, &stats), NUVIO_ENGINE_STATUS_OK);
+    NUVIO_EXPECT_EQ(stats.active_streams, std::uint32_t(2));
+    const auto first_url = parse_local_stream_url(urls[0]);
+    const auto second_url = parse_local_stream_url(urls[1]);
+    RawHttpClient video_reader(first_url.port, "GET " + first_url.target +
+        " HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-16383\r\n\r\n");
+    RawHttpClient subtitle_reader(second_url.port, "GET " + second_url.target +
+        " HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-3\r\n\r\n");
+    for (int attempt = 0; attempt < 500; ++attempt) {
+        NUVIO_EXPECT_EQ(nuvio_engine_get_stats(engine, &stats), NUVIO_ENGINE_STATUS_OK);
+        if (stats.active_http_requests == 2) { break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    NUVIO_EXPECT_EQ(stats.active_http_requests, std::uint32_t(2));
+    NUVIO_EXPECT_EQ(nuvio_engine_stop_stream(engine, streams[0].c_str(), &request_id), NUVIO_ENGINE_STATUS_OK);
+    static_cast<void>(wait_event([&](const auto& event) {
+        return event.type == NUVIO_ENGINE_EVENT_STREAM_STOPPED && event.request_id == request_id;
+    }));
+    nuvio_engine_stream_stats stream_stats;
+    nuvio_engine_stream_stats_init(&stream_stats);
+    NUVIO_EXPECT_EQ(nuvio_engine_get_stream_stats(engine, streams[1].c_str(), &stream_stats), NUVIO_ENGINE_STATUS_OK);
+    NUVIO_EXPECT_EQ(stream_stats.active_demands, std::uint32_t(1));
+}
+#endif
 
 NUVIO_TEST("C API reports its version") {
     NUVIO_EXPECT_EQ(nuvio_engine_api_version(), NUVIO_ENGINE_API_VERSION);

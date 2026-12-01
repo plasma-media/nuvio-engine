@@ -42,7 +42,7 @@ NUVIO_TEST("exact basename resolves a packed episode") {
 }
 
 NUVIO_TEST("largest playable file beats a larger non-media file") {
-    const auto result = select_file(files, 99, "");
+    const auto result = select_file(files, std::nullopt, "");
     NUVIO_EXPECT_EQ(result.index, std::optional<std::size_t>(2));
     NUVIO_EXPECT_EQ(result.reason, SelectionReason::largest_playable_file);
 }
@@ -51,4 +51,12 @@ NUVIO_TEST("empty metadata produces no selection") {
     const auto result = select_file({}, std::nullopt, "");
     NUVIO_EXPECT_TRUE(!result.index.has_value());
     NUVIO_EXPECT_EQ(result.reason, SelectionReason::no_files);
+}
+
+NUVIO_TEST("invalid explicit indices fail even with a matching hint") {
+    for (const auto hint : {"", "S01E02.mkv"}) {
+        const auto result = select_file(files, 99, hint);
+        NUVIO_EXPECT_TRUE(!result.index.has_value());
+        NUVIO_EXPECT_EQ(result.reason, SelectionReason::invalid_index);
+    }
 }

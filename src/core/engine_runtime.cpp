@@ -112,6 +112,9 @@ nuvio_engine_status EngineRuntime::prepare_stream(
             requested_index,
             filename_hint
         );
+        if (selection.reason == torrent::SelectionReason::invalid_index) {
+            return NUVIO_ENGINE_STATUS_OUT_OF_RANGE;
+        }
         if (!selection.index.has_value()) {
             return NUVIO_ENGINE_STATUS_NOT_FOUND;
         }

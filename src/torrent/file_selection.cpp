@@ -56,6 +56,9 @@ FileSelection select_file(
     const std::optional<std::size_t> requested_index,
     const std::string_view path_or_filename_hint
 ) {
+    if (requested_index && *requested_index >= files.size()) {
+        return {std::nullopt, SelectionReason::invalid_index};
+    }
     if (files.empty()) {
         return {std::nullopt, SelectionReason::no_files};
     }
