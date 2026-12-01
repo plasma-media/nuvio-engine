@@ -1,0 +1,970 @@
+diff --git a/include/libtorrent/aux_/posix_storage.hpp b/include/libtorrent/aux_/posix_storage.hpp
+index ac626f3170291e16bc202a0ef13d0768805077da..0f5f5df5361973c787fcf20fd14141d9813c73fe 100644
+--- a/include/libtorrent/aux_/posix_storage.hpp
++++ b/include/libtorrent/aux_/posix_storage.hpp
+@@ -53,7 +53,7 @@ namespace aux {
+ 
+ 	struct TORRENT_EXTRA_EXPORT posix_storage
+ 	{
+-		explicit posix_storage(storage_params const& p);
++		explicit posix_storage(storage_params const& p, bool piece_files = false);
+ 		file_storage const& files() const;
+ 		~posix_storage();
+ 
+@@ -89,7 +89,7 @@ namespace aux {
+ 	private:
+ 
+ 		file_pointer open_file(file_index_t idx, open_mode_t mode, std::int64_t offset
+-			, storage_error& ec);
++			, storage_error& ec, piece_index_t piece = piece_index_t{-1});
+ 
+ 		void need_partfile();
+ 		bool use_partfile(file_index_t index) const;
+@@ -98,6 +98,7 @@ namespace aux {
+ 		file_storage const& m_files;
+ 		std::unique_ptr<file_storage> m_mapped_files;
+ 		std::string m_save_path;
++		bool const m_piece_files;
+ 		stat_cache m_stat_cache;
+ 
+ 		aux::vector<download_priority_t, file_index_t> m_file_priority;
+diff --git a/include/libtorrent/piece_picker.hpp b/include/libtorrent/piece_picker.hpp
+index 761a297f8237455c4f21182e1dafd9179a15fcca..6f2f7fb01507fe6bff68d11556f89a35871ffef3 100644
+--- a/include/libtorrent/piece_picker.hpp
++++ b/include/libtorrent/piece_picker.hpp
+@@ -428,6 +428,9 @@ namespace libtorrent {
+ 		// returns the number of blocks there is in the given piece
+ 		int blocks_in_piece(piece_index_t) const;
+ 
++		void set_block_start(piece_index_t piece, int block);
++		int block_start(piece_index_t piece) const;
++
+ 		// return the peer pointers to all peers that participated in
+ 		// this piece
+ 		std::vector<torrent_peer*> get_downloaders(piece_index_t) const;
+@@ -823,6 +826,8 @@ namespace libtorrent {
+ 		// TODO: should this be allocated lazily?
+ 		mutable aux::vector<piece_pos, piece_index_t> m_piece_map;
+ 
++		std::vector<std::pair<piece_index_t, int>> m_nuvio_block_start;
++
+ 		// tracks the number of bytes in a specific piece that are part of a pad
+ 		// file. The padding is assumed to be at the end of the piece, and the
+ 		// blocks covered by the pad bytes are not picked by the piece picker
+diff --git a/include/libtorrent/posix_disk_io.hpp b/include/libtorrent/posix_disk_io.hpp
+index 487ac41a65f704c45268a1d9db9740c4faef6302..1583182f09663b60e72f9570037b437a7d1fdeca 100644
+--- a/include/libtorrent/posix_disk_io.hpp
++++ b/include/libtorrent/posix_disk_io.hpp
+@@ -35,8 +35,10 @@ POSSIBILITY OF SUCH DAMAGE.
+ 
+ #include "libtorrent/config.hpp"
+ #include "libtorrent/io_context.hpp"
++#include "libtorrent/units.hpp"
+ 
+ #include <memory>
++#include <string>
+ 
+ namespace libtorrent {
+ 
+@@ -49,6 +51,10 @@ namespace libtorrent {
+ 	// It's implemented using portable C file functions and is single-threaded.
+ 	TORRENT_EXPORT std::unique_ptr<disk_interface> posix_disk_io_constructor(
+ 		io_context& ios, settings_interface const&, counters& cnt);
++	TORRENT_EXPORT std::unique_ptr<disk_interface> nuvio_piece_disk_io_constructor(
++		io_context& ios, settings_interface const&, counters& cnt);
++	TORRENT_EXPORT std::string nuvio_piece_directory(std::string const& save_path);
++	TORRENT_EXPORT std::string nuvio_piece_path(std::string const& save_path, piece_index_t piece);
+ }
+ 
+ #endif
+diff --git a/include/libtorrent/settings_pack.hpp b/include/libtorrent/settings_pack.hpp
+index caec0e2341de94fb0649f0e0dee478e2df36d8c3..6987ac48ab2ad64399bbf955d652c42e3579430d 100644
+--- a/include/libtorrent/settings_pack.hpp
++++ b/include/libtorrent/settings_pack.hpp
+@@ -398,6 +398,10 @@ namespace aux {
+ 			// enabled, you need to disable it and re-enable it.
+ 			natpmp_gateway,
+ 
++			// Nuvio Engine supplies a platform-exported PEM trust store for
++			// HTTPS tracker and web-seed certificate verification.
++			nuvio_ssl_ca_bundle,
++
+ 			max_string_setting_internal
+ 		};
+ 
+diff --git a/include/libtorrent/torrent.hpp b/include/libtorrent/torrent.hpp
+index 3aa75b7d4cb72a52be70639243532aad1f708c1a..e9a454b5275526cb2c194993cc68294315215685 100644
+--- a/include/libtorrent/torrent.hpp
++++ b/include/libtorrent/torrent.hpp
+@@ -674,8 +674,10 @@ namespace libtorrent {
+ 		void cancel_non_critical();
+ 		void set_piece_deadline(piece_index_t piece, int t, deadline_flags_t flags);
+ 		void reset_piece_deadline(piece_index_t piece);
++		void set_piece_first_block(piece_index_t piece, int block);
+ 		void clear_time_critical();
+ #endif // TORRENT_DISABLE_STREAMING
++		void nuvio_evict_pieces(std::vector<piece_index_t> const& pieces);
+ 
+ 		void update_piece_priorities(
+ 			aux::vector<download_priority_t, file_index_t> const& file_prios);
+@@ -1322,6 +1324,10 @@ namespace libtorrent {
+ #endif
+ 		}
+ 
++		void nuvio_hedge_urgent();
++		void nuvio_hedge_blocks(std::vector<peer_connection*> const& peers
++			, std::set<peer_connection*>& with_requests);
++
+ 		int get_suggest_pieces(std::vector<piece_index_t>& p
+ 			, typed_bitfield<piece_index_t> const& bits
+ 			, int const n)
+diff --git a/include/libtorrent/torrent_handle.hpp b/include/libtorrent/torrent_handle.hpp
+index 8221ed7015a185b04fb5d41d5615829c2adbb49a..c7204eeacb38573aa1a27435344819dea298b924 100644
+--- a/include/libtorrent/torrent_handle.hpp
++++ b/include/libtorrent/torrent_handle.hpp
+@@ -437,6 +437,8 @@ namespace aux {
+ 		// the torrent. As if reset_piece_deadline() was called on all pieces.
+ 		void set_piece_deadline(piece_index_t index, int deadline, deadline_flags_t flags = {}) const;
+ 		void reset_piece_deadline(piece_index_t index) const;
++		void set_piece_first_block(piece_index_t index, int block) const;
++		void nuvio_evict_pieces(std::vector<piece_index_t> const& pieces) const;
+ 		void clear_piece_deadlines() const;
+ 
+ #if TORRENT_ABI_VERSION == 1
+diff --git a/src/bt_peer_connection.cpp b/src/bt_peer_connection.cpp
+index 96695a5ba49511b4aaeb4174f88f19576f11ed6c..3982da75440eaba7427c52edf7d3c387717c3bc4 100644
+--- a/src/bt_peer_connection.cpp
++++ b/src/bt_peer_connection.cpp
+@@ -2087,8 +2087,9 @@ namespace {
+ 			aux::verify_encoding(m_client_version);
+ 		}
+ 
+-		int const reqq = int(root.dict_find_int_value("reqq"));
+-		if (reqq > 0) max_out_request_queue(reqq);
++		int const nuvio_reqq = int(root.dict_find_int_value("reqq"));
++		if (nuvio_reqq > 0) max_out_request_queue(std::min(nuvio_reqq
++			, m_settings.get_int(settings_pack::max_out_request_queue)));
+ 
+ 		if (root.dict_find_int_value("upload_only", 0))
+ 			set_upload_only(true);
+diff --git a/src/enum_net.cpp b/src/enum_net.cpp
+index e28c6f76c4ae0eac2b7eebcd869c553e89f24581..ebb04ece95277255701b30aba637e3462ff4f1f3 100644
+--- a/src/enum_net.cpp
++++ b/src/enum_net.cpp
+@@ -509,6 +509,7 @@ int _System __libsocket_sysctl(int* mib, u_int namelen, void *oldp, size_t *oldl
+ 	{
+ 		sockaddr* rti_info[RTAX_MAX];
+ 		auto* sa = reinterpret_cast<sockaddr*>(rtm + 1);
++		char* const message_end = reinterpret_cast<char*>(rtm) + rtm->rtm_msglen;
+ 		for (int i = 0; i < RTAX_MAX; ++i)
+ 		{
+ 			if ((rtm->rtm_addrs & (1 << i)) == 0)
+@@ -517,13 +518,18 @@ int _System __libsocket_sysctl(int* mib, u_int namelen, void *oldp, size_t *oldl
+ 				continue;
+ 			}
+ 			rti_info[i] = sa;
++			char* const current = reinterpret_cast<char*>(sa);
++			if (current + offsetof(sockaddr, sa_data) > message_end) return false;
+ 
+ #define ROUNDUP(a) \
+ 	((a) > 0 ? (1 + (((a) - 1) | (sizeof(long) - 1))) : sizeof(long))
+ 
+-			sa = reinterpret_cast<sockaddr*>(reinterpret_cast<char*>(sa) + ROUNDUP(sa->sa_len));
++			std::size_t const length = ROUNDUP(sa->sa_len);
+ 
+ #undef ROUNDUP
++
++			if (length > std::size_t(message_end - current)) return false;
++			sa = reinterpret_cast<sockaddr*>(current + length);
+ 		}
+ 
+ 		sa = rti_info[RTAX_GATEWAY];
+@@ -1220,7 +1226,13 @@ int _System __libsocket_sysctl(int* mib, u_int namelen, void *oldp, size_t *oldl
+ 	rt_msghdr* rtm;
+ 	for (char* next = buf.get(); next < end; next += rtm->rtm_msglen)
+ 	{
++		if (std::size_t(end - next) < sizeof(rt_msghdr)) break;
+ 		rtm = reinterpret_cast<rt_msghdr*>(next);
++		if (rtm->rtm_msglen < sizeof(rt_msghdr)
++			|| rtm->rtm_msglen > std::size_t(end - next))
++		{
++			break;
++		}
+ 		if (rtm->rtm_version != RTM_VERSION
+ 			|| (rtm->rtm_type != RTM_ADD
+ 			&& rtm->rtm_type != RTM_GET))
+diff --git a/src/piece_picker.cpp b/src/piece_picker.cpp
+index 7b31d5bab92dd24c0676277cac1554a9ededee2e..c04a8590bfebd5d027ceb82cc7ac12ced052029a 100644
+--- a/src/piece_picker.cpp
++++ b/src/piece_picker.cpp
+@@ -1612,8 +1612,29 @@ namespace libtorrent {
+ #endif
+ 	}
+ 
++	void piece_picker::set_block_start(piece_index_t const piece, int const block)
++	{
++		auto const i = std::find_if(m_nuvio_block_start.begin(), m_nuvio_block_start.end()
++			, [piece](std::pair<piece_index_t, int> const& e) { return e.first == piece; });
++		if (block <= 0)
++		{
++			if (i != m_nuvio_block_start.end()) m_nuvio_block_start.erase(i);
++			return;
++		}
++		if (i != m_nuvio_block_start.end()) i->second = block;
++		else m_nuvio_block_start.emplace_back(piece, block);
++	}
++
++	int piece_picker::block_start(piece_index_t const piece) const
++	{
++		for (auto const& e : m_nuvio_block_start)
++			if (e.first == piece) return e.second;
++		return 0;
++	}
++
+ 	void piece_picker::piece_passed(piece_index_t const index)
+ 	{
++		set_block_start(index, 0);
+ 		piece_pos& p = m_piece_map[index];
+ 		auto const download_state = p.download_queue();
+ 
+@@ -2043,6 +2064,21 @@ namespace {
+ 		std::vector<piece_block> backup_blocks2;
+ 		std::vector<piece_index_t> ignored_pieces;
+ 
++		if (m_dirty) update_pieces();
++		for (auto nuvio_top = m_pieces.begin();
++			nuvio_top != m_pieces.end() && piece_priority(*nuvio_top) == top_priority; ++nuvio_top)
++		{
++			if (!is_piece_free(*nuvio_top, pieces)) continue;
++			ret |= picker_log_alert::prio_sequential_pieces;
++			num_blocks = add_blocks(*nuvio_top, pieces
++				, interesting_blocks, backup_blocks
++				, backup_blocks2, num_blocks
++				, prefer_contiguous_blocks, peer, ignored_pieces
++				, options & ~prioritize_partials);
++			ignored_pieces.push_back(*nuvio_top);
++			if (num_blocks <= 0) return ret;
++		}
++
+ 		// When prefer_contiguous_blocks is set (usually set when downloading from
+ 		// fast peers) the partial pieces will not be prioritized, but actually
+ 		// ignored as long as possible. All blocks found in downloading
+@@ -2069,6 +2105,7 @@ namespace {
+ 				pc.inc_stats_counter(counters::piece_picker_partial_loops);
+ 
+ 				if (!is_piece_free(dp.index, pieces)) continue;
++				if (contains(ignored_pieces, dp.index)) continue;
+ 
+ 				TORRENT_ASSERT(m_piece_map[dp.index].download_queue()
+ 					== piece_pos::piece_downloading);
+@@ -2694,13 +2731,15 @@ get_out:
+ 
+ 		if (prefer_contiguous_blocks == 0)
+ 		{
++			int const total_blocks = payload_blocks;
++			int const start = total_blocks > 0 ? block_start(piece) % total_blocks : 0;
+ 			if (payload_blocks > num_blocks)
+ 				payload_blocks = num_blocks;
+ 			TORRENT_ASSERT(is_piece_free(piece, pieces));
+ 			for (int j = 0; j < payload_blocks; ++j)
+ 			{
+ 				TORRENT_ASSERT(j < blocks_in_piece(piece));
+-				interesting_blocks.emplace_back(piece, j);
++				interesting_blocks.emplace_back(piece, (start + j) % total_blocks);
+ 			}
+ 			num_blocks -= payload_blocks;
+ 		}
+@@ -2770,7 +2809,8 @@ get_out:
+ 
+ 		// no need in picking from the largest contiguous block run unless
+ 		// we're interested in it. In fact, we really want the opposite.
+-		if (prefer_contiguous_blocks == 0) first_block = 0;
++		if (prefer_contiguous_blocks == 0)
++			first_block = block_start(dp.index) % std::max(num_blocks_in_piece, 1);
+ 
+ 		// peers on parole are only allowed to pick blocks from
+ 		// pieces that only they have downloaded/requested from
+diff --git a/src/posix_disk_io.cpp b/src/posix_disk_io.cpp
+index 99a74a44a0475f8f7b6c319c386c910e1854fa59..b8848d1d21399c4581a64bf8efdfe7ddaba88ed2 100644
+--- a/src/posix_disk_io.cpp
++++ b/src/posix_disk_io.cpp
+@@ -61,11 +61,12 @@ namespace {
+ 	struct TORRENT_EXTRA_EXPORT posix_disk_io final
+ 		: disk_interface
+ 	{
+-		posix_disk_io(io_context& ios, settings_interface const& sett, counters& cnt)
++		posix_disk_io(io_context& ios, settings_interface const& sett, counters& cnt, bool const piece_files = false)
+ 			: m_settings(sett)
+ 			, m_buffer_pool(ios)
+ 			, m_stats_counters(cnt)
+ 			, m_ios(ios)
++			, m_piece_files(piece_files)
+ 		{
+ 			settings_updated();
+ 		}
+@@ -81,7 +82,7 @@ namespace {
+ 			// make sure we can remove this torrent without causing a memory
+ 			// allocation, by causing the allocation now instead
+ 			storage_index_t const idx = m_free_slots.new_index(m_torrents.end_index());
+-			auto storage = std::make_unique<posix_storage>(params);
++			auto storage = std::make_unique<posix_storage>(params, m_piece_files);
+ 			if (idx == m_torrents.end_index()) m_torrents.emplace_back(std::move(storage));
+ 			else m_torrents[idx] = std::move(storage);
+ 			return storage_holder(idx, *this);
+@@ -392,6 +393,7 @@ namespace {
+ 
+ 		// callbacks are posted on this
+ 		io_context& m_ios;
++		bool const m_piece_files;
+ 	};
+ 
+ 	TORRENT_EXPORT std::unique_ptr<disk_interface> posix_disk_io_constructor(
+@@ -399,5 +401,11 @@ namespace {
+ 	{
+ 		return std::make_unique<posix_disk_io>(ios, sett, cnt);
+ 	}
++
++	std::unique_ptr<disk_interface> nuvio_piece_disk_io_constructor(
++		io_context& ios, settings_interface const& sett, counters& cnt)
++	{
++		return std::make_unique<posix_disk_io>(ios, sett, cnt, true);
++	}
+ }
+ 
+diff --git a/src/posix_storage.cpp b/src/posix_storage.cpp
+index 561e825fc5c4a243b13539d123eb9a5e6176bfaf..895d592dd419a00f2492883ff077536c79dac5e7 100644
+--- a/src/posix_storage.cpp
++++ b/src/posix_storage.cpp
+@@ -38,9 +38,19 @@ POSSIBILITY OF SUCH DAMAGE.
+ #include "libtorrent/aux_/path.hpp"
+ #include "libtorrent/aux_/open_mode.hpp"
+ #include "libtorrent/aux_/file_pointer.hpp"
++#include "libtorrent/aux_/directory.hpp"
+ #include "libtorrent/torrent_status.hpp"
++#include "libtorrent/add_torrent_params.hpp"
++#include "libtorrent/posix_disk_io.hpp"
++#include "libtorrent/session_handle.hpp"
+ #ifdef TORRENT_WINDOWS
+ #include "libtorrent/utf8.hpp"
++#include <io.h>
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <winioctl.h>
+ #endif
+ 
+ using namespace libtorrent::flags; // for flag operators
+@@ -56,11 +66,36 @@ static_assert(sizeof(off_t) >= 8, "64 bit file operations are required");
+ #endif
+ 
+ namespace libtorrent {
++	std::string nuvio_piece_directory(std::string const& save_path)
++	{
++		return combine_path(save_path, ".nuvio-pieces-v1");
++	}
++
++	std::string nuvio_piece_path(std::string const& save_path, piece_index_t const piece)
++	{
++		return combine_path(nuvio_piece_directory(save_path), std::to_string(static_cast<int>(piece)));
++	}
++
+ namespace aux {
+ 
+-	posix_storage::posix_storage(storage_params const& p)
++#ifdef TORRENT_WINDOWS
++	namespace {
++
++	void nuvio_set_sparse(FILE* const f)
++	{
++		auto const handle = reinterpret_cast<HANDLE>(::_get_osfhandle(::_fileno(f)));
++		if (handle == INVALID_HANDLE_VALUE) return;
++		DWORD returned = 0;
++		::DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr);
++	}
++
++	}
++#endif
++
++	posix_storage::posix_storage(storage_params const& p, bool const piece_files)
+ 		: m_files(p.files)
+ 		, m_save_path(p.path)
++		, m_piece_files(piece_files)
+ 		, m_file_priority(p.priorities)
+ 		, m_part_file_name("." + to_hex(p.info_hash) + ".parts")
+ 	{
+@@ -88,6 +123,7 @@ namespace aux {
+ 		, aux::vector<download_priority_t, file_index_t>& prio
+ 		, storage_error& ec)
+ 	{
++		if (m_piece_files) return;
+ 		// extend our file priorities in case it's truncated
+ 		// the default assumed priority is 4 (the default)
+ 		if (prio.size() > m_file_priority.size())
+@@ -171,14 +207,14 @@ namespace aux {
+ 		std::this_thread::sleep_for(milliseconds(rand() % 2000));
+ #endif
+ 		return readwrite(files(), buffer, piece, offset, error
+-			, [this](file_index_t const file_index
++			, [this, piece](file_index_t const file_index
+ 				, std::int64_t const file_offset
+ 				, span<char> buf, storage_error& ec)
+ 		{
+ 			// reading from a pad file yields zeroes
+ 			if (files().pad_file_at(file_index)) return aux::read_zeroes(buf);
+ 
+-			if (file_index < m_file_priority.end_index()
++			if (!m_piece_files && file_index < m_file_priority.end_index()
+ 				&& m_file_priority[file_index] == dont_download
+ 				&& use_partfile(file_index))
+ 			{
+@@ -198,7 +234,7 @@ namespace aux {
+ 			}
+ 
+ 			file_pointer const f = open_file(file_index, open_mode::read_only
+-				, file_offset, ec);
++				, file_offset, ec, piece);
+ 			if (ec.ec) return -1;
+ 
+ 			// set this unconditionally in case the upper layer would like to treat
+@@ -231,7 +267,7 @@ namespace aux {
+ 		std::this_thread::sleep_for(milliseconds(rand() % 800));
+ #endif
+ 		return readwrite(files(), buffer, piece, offset, error
+-			, [this](file_index_t const file_index
++			, [this, piece](file_index_t const file_index
+ 				, std::int64_t const file_offset
+ 				, span<char> buf, storage_error& ec)
+ 		{
+@@ -241,7 +277,7 @@ namespace aux {
+ 				return int(buf.size());
+ 			}
+ 
+-			if (file_index < m_file_priority.end_index()
++			if (!m_piece_files && file_index < m_file_priority.end_index()
+ 				&& m_file_priority[file_index] == dont_download
+ 				&& use_partfile(file_index))
+ 			{
+@@ -261,7 +297,7 @@ namespace aux {
+ 			}
+ 
+ 			file_pointer const f = open_file(file_index, open_mode::write
+-				, file_offset, ec);
++				, file_offset, ec, piece);
+ 			if (ec.ec) return -1;
+ 
+ 			// set this unconditionally in case the upper layer would like to treat
+@@ -280,13 +316,23 @@ namespace aux {
+ 
+ 			// invalidate our stat cache for this file, since
+ 			// we're writing to it
+-			m_stat_cache.set_dirty(file_index);
++			if (!m_piece_files) m_stat_cache.set_dirty(file_index);
+ 			return ret;
+ 		});
+ 	}
+ 
+ 	bool posix_storage::has_any_file(storage_error& error)
+ 	{
++		if (m_piece_files)
++		{
++			error_code ec;
++			for (directory entries(nuvio_piece_directory(m_save_path), ec); !ec && !entries.done(); entries.next(ec))
++			{
++				auto const name = entries.file();
++				if (name != "." && name != "..") return true;
++			}
++			return false;
++		}
+ 		m_stat_cache.reserve(files().num_files());
+ 		return aux::has_any_file(files(), m_save_path, m_stat_cache, error);
+ 	}
+@@ -295,6 +341,27 @@ namespace aux {
+ 		, vector<std::string, file_index_t> const& links
+ 		, storage_error& ec)
+ 	{
++		if (m_piece_files)
++		{
++			for (piece_index_t piece{}; piece < rd.have_pieces.end_index(); ++piece)
++			{
++				if (!rd.have_pieces[piece]) continue;
++				if (piece >= files().end_piece()) return false;
++				int end = 0;
++				int required = 0;
++				for (auto const& slice : files().map_block(piece, 0, files().piece_size(piece)))
++				{
++					end += static_cast<int>(slice.size);
++					if (!files().pad_file_at(slice.file_index)) required = end;
++				}
++				if (required == 0) continue;
++				file_status status;
++				error_code size_error;
++				stat_file(nuvio_piece_path(m_save_path, piece), &status, size_error);
++				if (size_error || status.file_size < required) return false;
++			}
++			return true;
++		}
+ 		return aux::verify_resume_data(rd, links, files()
+ 			, m_file_priority, m_stat_cache, m_save_path, ec);
+ 	}
+@@ -311,6 +378,13 @@ namespace aux {
+ 
+ 	void posix_storage::delete_files(remove_flags_t const options, storage_error& error)
+ 	{
++		if (m_piece_files)
++		{
++			if (options & session_handle::delete_files)
++				remove_all(nuvio_piece_directory(m_save_path), error.ec);
++			if (error.ec) error.operation = operation_t::file_remove;
++			return;
++		}
+ 		// if there's a part file open, make sure to destruct it to have it
+ 		// release the underlying part file. Otherwise we may not be able to
+ 		// delete it
+@@ -321,6 +395,12 @@ namespace aux {
+ 	std::pair<status_t, std::string> posix_storage::move_storage(std::string const& sp
+ 		, move_flags_t const flags, storage_error& ec)
+ 	{
++		if (m_piece_files)
++		{
++			ec.ec = error_code(boost::system::errc::operation_not_supported, generic_category());
++			ec.operation = operation_t::file_rename;
++			return {status_t::fatal_disk_error, m_save_path};
++		}
+ 		lt::status_t ret;
+ 		auto move_partfile = [&](std::string const& new_save_path, error_code& e)
+ 		{
+@@ -339,6 +419,12 @@ namespace aux {
+ 	void posix_storage::rename_file(file_index_t const index, std::string const& new_filename, storage_error& ec)
+ 	{
+ 		if (index < file_index_t(0) || index >= files().end_file()) return;
++		if (m_piece_files)
++		{
++			if (!m_mapped_files) m_mapped_files = std::make_unique<file_storage>(files());
++			m_mapped_files->rename_file(index, new_filename);
++			return;
++		}
+ 		std::string const old_name = files().file_path(index, m_save_path);
+ 
+ 		if (exists(old_name, ec.ec))
+@@ -397,6 +483,12 @@ namespace aux {
+ 
+ 	status_t posix_storage::initialize(settings_interface const&, storage_error& ec)
+ 	{
++		if (m_piece_files)
++		{
++			create_directories(nuvio_piece_directory(m_save_path), ec.ec);
++			if (ec.ec) ec.operation = operation_t::mkdir;
++			return status_t::no_error;
++		}
+ 		m_stat_cache.reserve(files().num_files());
+ 
+ 		file_storage const& fs = files();
+@@ -438,9 +530,12 @@ namespace aux {
+ 	}
+ 
+ 	file_pointer posix_storage::open_file(file_index_t idx, open_mode_t const mode
+-		, std::int64_t const offset, storage_error& ec)
++		, std::int64_t offset, storage_error& ec, piece_index_t const piece)
+ 	{
+-		std::string const fn = files().file_path(idx, m_save_path);
++		std::string const fn = m_piece_files ? nuvio_piece_path(m_save_path, piece)
++			: files().file_path(idx, m_save_path);
++		if (m_piece_files)
++			offset += files().file_offset(idx) - std::int64_t(static_cast<int>(piece)) * files().piece_length();
+ 
+ 		auto const* mode_str = (mode & open_mode::write)
+ #ifdef TORRENT_WINDOWS
+@@ -489,6 +584,7 @@ namespace aux {
+ 				// the file and truncates it
+ #ifdef TORRENT_WINDOWS
+ 				f = ::_wfopen(convert_to_native_path_string(fn).c_str(), L"wb+");
++				if (f != nullptr) nuvio_set_sparse(f);
+ #else
+ 				f = std::fopen(fn.c_str(), "wb+");
+ #endif
+diff --git a/src/session_impl.cpp b/src/session_impl.cpp
+index 17ba1e38ca182f6bbf6be08d457c899d34f0cedc..5eecd946f3e7f0a77cfb8c7028c0f2a2e5047989 100644
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -168,6 +168,14 @@ namespace {
+ #include <wincrypt.h>
+ #endif
+ #endif // TORRENT_USE_OPENSSL
++#if defined TORRENT_USE_OPENSSL && defined __APPLE__
++extern "C" void nuvio_apple_configure_tls_trust(SSL_CTX*);
++#endif
++
++#if defined TORRENT_USE_OPENSSL && defined TORRENT_WINDOWS && !defined TORRENT_WINRT
++extern "C" void nuvio_windows_configure_tls_trust(SSL_CTX*);
++#endif
++
+ 
+ #ifdef TORRENT_WINDOWS
+ // for ERROR_SEM_TIMEOUT
+@@ -611,33 +619,26 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
+ 		if (ec) session_log("SSL set_default verify_paths failed: %s", ec.message().c_str());
+ 		ec.clear();
+ #endif
+-#if defined TORRENT_WINDOWS && defined TORRENT_USE_OPENSSL && !defined TORRENT_WINRT
+-		// TODO: come up with some abstraction to do this for gnutls as well
+-		// load certificates from the windows system certificate store
+-		X509_STORE* store = X509_STORE_new();
+-		if (store)
+-		{
+-			HCERTSTORE system_store = CertOpenSystemStoreA(0, "ROOT");
+-			// this is best effort
+-			if (system_store)
+-			{
+-				CERT_CONTEXT const* ctx = nullptr;
+-				while ((ctx = CertEnumCertificatesInStore(system_store, ctx)) != nullptr)
+-				{
+-					unsigned char const* cert_ptr = reinterpret_cast<unsigned char const*>(ctx->pbCertEncoded);
+-					X509* x509 = d2i_X509(nullptr, &cert_ptr, ctx->cbCertEncoded);
+-					// this is best effort
+-					if (!x509) continue;
+-					X509_STORE_add_cert(store, x509);
+-					X509_free(x509);
+-				}
+-				CertFreeCertificateContext(ctx);
+-				CertCloseStore(system_store, 0);
+-			}
++		auto const& nuvio_ca_bundle =
++			m_settings.get_str(settings_pack::nuvio_ssl_ca_bundle);
++		if (!nuvio_ca_bundle.empty())
++		{
++			ec.clear();
++			m_ssl_ctx.load_verify_file(nuvio_ca_bundle, ec);
++			if (ec) throw system_error(ec, "failed to load Nuvio TLS trust store");
+ 		}
++#if defined TORRENT_USE_OPENSSL && defined __APPLE__
++		if (nuvio_ca_bundle.empty())
++			nuvio_apple_configure_tls_trust(m_ssl_ctx.native_handle());
++#endif
+ 
+-		SSL_CTX* ssl_ctx = m_ssl_ctx.native_handle();
+-		SSL_CTX_set_cert_store(ssl_ctx, store);
++#if defined TORRENT_USE_OPENSSL && defined TORRENT_WINDOWS && !defined TORRENT_WINRT
++		if (nuvio_ca_bundle.empty())
++			nuvio_windows_configure_tls_trust(m_ssl_ctx.native_handle());
++#endif
++
++#if defined TORRENT_WINDOWS && defined TORRENT_USE_OPENSSL && !defined TORRENT_WINRT
++		// Nuvio's callback evaluates the live Windows store without replacing an explicit PEM store.
+ #endif
+ #ifdef __APPLE__
+ 		m_ssl_ctx.load_verify_file("/etc/ssl/cert.pem", ec);
+@@ -3489,6 +3490,8 @@ namespace {
+ 		m_ssl_utp_socket_manager.tick(now);
+ #endif
+ 
++		for (auto const& t : m_torrents) t->nuvio_hedge_urgent();
++
+ 		// only tick the following once per second
+ 		if (now - m_last_second_tick < seconds(1)) return;
+ 
+diff --git a/src/settings_pack.cpp b/src/settings_pack.cpp
+index d0b4aaf53835a8e47cf8afca77486a0bbb1019c3..589fe1260c93115f1ee990c6bca787788247273b 100644
+--- a/src/settings_pack.cpp
++++ b/src/settings_pack.cpp
+@@ -150,7 +150,8 @@ constexpr int DISK_WRITE_MODE = settings_pack::enable_os_cache;
+ 		SET(i2p_hostname, "", &session_impl::update_i2p_bridge),
+ 		SET(peer_fingerprint, "-LT20G0-", nullptr),
+ 		SET(dht_bootstrap_nodes, "dht.libtorrent.org:25401", &session_impl::update_dht_bootstrap_nodes),
+-		SET(natpmp_gateway, "", nullptr)
++		SET(natpmp_gateway, "", nullptr),
++		SET(nuvio_ssl_ca_bundle, "", nullptr)
+ 	}});
+ 
+ 	CONSTEXPR_SETTINGS
+diff --git a/src/torrent.cpp b/src/torrent.cpp
+index ac194efc1a76c616047dee1662bcd4187c508b4c..1aa699ae3f45291910a31a77548ef11cf4b236bc 100644
+--- a/src/torrent.cpp
++++ b/src/torrent.cpp
+@@ -3859,11 +3859,10 @@ namespace {
+ 		// if we don't know of any peers
+ 		if (!m_peer_list) return;
+ 
+-		while (want_peers() && conns > 0)
++		int nuvio_boost_attempts = 0;
++		while (want_peers() && nuvio_boost_attempts < conns)
+ 		{
+ 			TORRENT_ASSERT(m_connect_boost_counter > 0);
+-			--conns;
+-			--m_connect_boost_counter;
+ 			torrent_state st = get_peer_list_state();
+ 			torrent_peer* p = m_peer_list->connect_one_peer(m_ses.session_time(), &st);
+ 			peers_erased(st.erased);
+@@ -3871,8 +3870,10 @@ namespace {
+ 			if (p == nullptr)
+ 			{
+ 				update_want_peers();
+-				continue;
++				break;
+ 			}
++			++nuvio_boost_attempts;
++			--m_connect_boost_counter;
+ 
+ #ifndef TORRENT_DISABLE_LOGGING
+ 			if (should_log())
+@@ -5420,9 +5421,158 @@ namespace {
+ 		}
+ 	}
+ 
++	void torrent::nuvio_hedge_urgent()
++	{
++		if (m_abort || m_time_critical_pieces.empty() || !has_picker() || upload_mode())
++			return;
++		std::vector<peer_connection*> peers;
++		for (auto* p : m_connections)
++			if (p->can_request_time_critical()) peers.push_back(p);
++		std::set<peer_connection*> with_requests;
++		nuvio_hedge_blocks(peers, with_requests);
++		for (auto* p : with_requests) p->send_block_requests();
++	}
++
++	void torrent::nuvio_hedge_blocks(std::vector<peer_connection*> const& peers
++		, std::set<peer_connection*>& with_requests)
++	{
++		int const nuvio_hedge_window = 4;
++		std::int64_t const nuvio_hedge_ms = 750;
++		if (m_time_critical_pieces.empty() || peers.empty() || !has_picker()) return;
++		piece_index_t const piece = m_time_critical_pieces.front().piece;
++		auto const queue = m_picker->get_download_queue();
++		auto const dp = std::find_if(queue.begin(), queue.end()
++			, [piece](piece_picker::downloading_piece const& d) { return d.index == piece; });
++		if (dp == queue.end()) return;
++		auto const blocks = m_picker->blocks_for_piece(*dp);
++		int const count = m_picker->blocks_in_piece(piece);
++		int const start = count > 0 ? m_picker->block_start(piece) % count : 0;
++		int const bs = block_size();
++		int considered = 0;
++		for (int k = 0; k < count && considered < nuvio_hedge_window; ++k)
++		{
++			int const index = (start + k) % count;
++			auto const& info = blocks[index];
++			if (info.state == piece_picker::block_info::state_finished
++				|| info.state == piece_picker::block_info::state_writing)
++				continue;
++			++considered;
++			if (info.state != piece_picker::block_info::state_requested) continue;
++			if (info.num_peers >= 2) continue;
++			piece_block const block(piece, index);
++			auto* holder = info.peer != nullptr
++				? static_cast<peer_connection*>(info.peer->connection) : nullptr;
++			std::int64_t eta_ms = std::numeric_limits<std::int32_t>::max();
++			if (holder != nullptr)
++			{
++				auto const& hdq = holder->download_queue();
++				auto const& hrq = holder->request_queue();
++				auto const in_dq = std::find_if(hdq.begin(), hdq.end(), aux::has_block(block));
++				std::int64_t ahead = 0;
++				if (in_dq != hdq.end())
++				{
++					ahead = (in_dq - hdq.begin()) + 1;
++				}
++				else
++				{
++					auto const in_rq = std::find_if(hrq.begin(), hrq.end(), aux::has_block(block));
++					ahead = std::int64_t(hdq.size()) + (in_rq - hrq.begin()) + 1;
++				}
++				int const rate = std::max(holder->statistics().download_payload_rate(), 1);
++				eta_ms = ahead * bs * 1000 / rate;
++			}
++			if (eta_ms < nuvio_hedge_ms) continue;
++			peer_connection* best = nullptr;
++			std::int64_t best_cost = eta_ms / 2;
++			for (auto* c : peers)
++			{
++				if (c == holder || !c->has_piece(piece)) continue;
++				auto const& cdq = c->download_queue();
++				auto const& crq = c->request_queue();
++				if (std::find_if(cdq.begin(), cdq.end(), aux::has_block(block)) != cdq.end()) continue;
++				if (std::find_if(crq.begin(), crq.end(), aux::has_block(block)) != crq.end()) continue;
++				int const crate = c->statistics().download_payload_rate();
++				std::int64_t const cost = crate > 0
++					? (std::int64_t(cdq.size()) + 1) * bs * 1000 / crate
++					: (cdq.empty() ? 300 : std::numeric_limits<std::int32_t>::max());
++				if (cost < best_cost)
++				{
++					best = c;
++					best_cost = cost;
++				}
++			}
++			if (best != nullptr
++				&& best->add_request(block, peer_connection::time_critical | peer_connection::busy))
++			{
++				with_requests.insert(best);
++			}
++		}
++	}
++
+ 	void torrent::reset_piece_deadline(piece_index_t piece)
+ 	{
+ 		remove_time_critical_piece(piece);
++		if (has_picker()) m_picker->set_block_start(piece, 0);
++	}
++
++	void torrent::set_piece_first_block(piece_index_t const piece, int const block)
++	{
++		if (!valid_metadata() || piece < piece_index_t(0)
++			|| piece >= m_torrent_file->end_piece())
++			return;
++		if (block > 0) need_picker();
++		if (has_picker()) m_picker->set_block_start(piece, block);
++	}
++
++	void torrent::nuvio_evict_pieces(std::vector<piece_index_t> const& pieces)
++	{
++		if (!valid_metadata() || m_abort || pieces.empty()) return;
++		if (m_state == torrent_status::checking_files
++			|| m_state == torrent_status::checking_resume_data)
++			return;
++		if (m_seed_mode) leave_seed_mode(seed_mode_t::skip_checking);
++		need_picker();
++		bool evicted = false;
++		for (auto const piece : pieces)
++		{
++			if (piece < piece_index_t(0) || piece >= m_torrent_file->end_piece()) continue;
++			if (std::any_of(m_time_critical_pieces.begin(), m_time_critical_pieces.end()
++				, [piece](time_critical_piece const& p) { return p.piece == piece; }))
++				continue;
++			if (!m_picker->have_piece(piece))
++			{
++				// Pieces left behind by a seek can contain blocks on disk without
++				// having a verified hash. Forget them before the piece file is removed.
++				piece_picker::downloading_piece info;
++				m_picker->piece_info(piece, info);
++				if (m_picker->piece_priority(piece) != dont_download || info.finished == 0
++					|| info.requested || info.writing || info.hashing || info.locked
++					|| info.passed_hash_check)
++					continue;
++				m_picker->restore_piece(piece);
++				evicted = true;
++				continue;
++			}
++			for (auto* p : m_connections)
++			{
++				TORRENT_INCREMENT(m_iterating_connections);
++				p->write_dont_have(piece);
++			}
++			m_picker->set_piece_priority(piece, dont_download);
++			m_picker->we_dont_have(piece);
++			evicted = true;
++		}
++		if (!evicted) return;
++		m_have_all = false;
++		m_file_progress.clear();
++		m_file_progress.init(picker(), m_torrent_file->files());
++		if (m_state == torrent_status::seeding) set_state(torrent_status::finished);
++		if (m_state == torrent_status::finished && !m_picker->is_finished()) resume_download();
++		update_gauge();
++		update_state_list();
++		update_want_tick();
++		set_need_save_resume(torrent_handle::if_download_progress);
++		state_updated();
+ 	}
+ 
+ 	void torrent::remove_time_critical_piece(piece_index_t const piece, bool const finished)
+@@ -11244,6 +11394,7 @@ namespace {
+ 		// socket, increasing the chance that they will all be sent in the same
+ 		// packet.
+ 		std::set<peer_connection*> peers_with_requests;
++		nuvio_hedge_blocks(peers, peers_with_requests);
+ 
+ 		// peers that should be temporarily ignored for a specific piece
+ 		// in order to give priority to other peers. They should be used for
+@@ -11308,12 +11459,13 @@ namespace {
+ 				if (i.last_requested == min_time())
+ 					i.last_requested = now;
+ 
+-				// if it's been more than half of the typical download time
+-				// of a piece since we requested the last block, allow
+-				// one more request per block
+-				if (m_average_piece_time > 0)
+-					timed_out = int(total_milliseconds(now - i.last_requested)
+-						/ std::max(int(m_average_piece_time + m_piece_time_deviation / 2), 1));
++				int const nuvio_stall_budget_ms = 1000;
++				int const stall_budget = m_average_piece_time > 0
++					? std::min(int(m_average_piece_time + m_piece_time_deviation / 2)
++						, nuvio_stall_budget_ms)
++					: nuvio_stall_budget_ms;
++				timed_out = int(total_milliseconds(now - i.last_requested)
++					/ std::max(stall_budget, 1));
+ 
+ #if TORRENT_DEBUG_STREAMING > 0
+ 				i.timed_out = timed_out;
+diff --git a/src/torrent_handle.cpp b/src/torrent_handle.cpp
+index 5cc3f129e2505ed920613293e1ecd9d32efc41e7..907552098acab39904c358c9f92f42d96764a454 100644
+--- a/src/torrent_handle.cpp
++++ b/src/torrent_handle.cpp
+@@ -954,6 +954,16 @@ namespace libtorrent {
+ #endif
+ 	}
+ 
++	void torrent_handle::set_piece_first_block(piece_index_t index, int block) const
++	{
++		async_call(&torrent::set_piece_first_block, index, block);
++	}
++
++	void torrent_handle::nuvio_evict_pieces(std::vector<piece_index_t> const& pieces) const
++	{
++		async_call(&torrent::nuvio_evict_pieces, pieces);
++	}
++
+ 	void torrent_handle::clear_piece_deadlines() const
+ 	{
+ #ifndef TORRENT_DISABLE_STREAMING
+diff --git a/src/ut_metadata.cpp b/src/ut_metadata.cpp
+index 205b9521753d5edb42363869c0f2b189f81e300d..85abee2bcd5006330b5627c698f7b8b0b0a9db10 100644
+--- a/src/ut_metadata.cpp
++++ b/src/ut_metadata.cpp
+@@ -135,6 +135,31 @@ namespace {
+ 		// returns -1 if we should hold off the request
+ 		int metadata_request(bool has_metadata);
+ 
++		int nuvio_metadata_request(bool const has_metadata, std::vector<int> const& sent)
++		{
++			if (m_requested_metadata.empty())
++			{
++				if (std::find(sent.begin(), sent.end(), 0) != sent.end()) return -1;
++				m_requested_metadata.resize(1);
++				++m_requested_metadata[0].num_requests;
++				if (has_metadata) m_requested_metadata[0].last_request = aux::time_now();
++				return 0;
++			}
++			int best = -1;
++			for (int piece = 0; piece < m_requested_metadata.end_index(); ++piece)
++			{
++				auto const& entry = m_requested_metadata[piece];
++				if (entry.num_requests == std::numeric_limits<int>::max()) continue;
++				if (std::find(sent.begin(), sent.end(), piece) != sent.end()) continue;
++				if (best == -1 || entry.num_requests < m_requested_metadata[best].num_requests)
++					best = piece;
++			}
++			if (best == -1) return -1;
++			++m_requested_metadata[best].num_requests;
++			if (has_metadata) m_requested_metadata[best].last_request = aux::time_now();
++			return best;
++		}
++
+ 		void on_piece_pass(piece_index_t) override
+ 		{
+ 			// if we became a seed, copy the metadata from
+@@ -426,12 +451,13 @@ namespace {
+ 			// supports the request metadata extension
+ 			// and we aren't currently waiting for a request
+ 			// reply. Then, send a request for some metadata.
+-			if (!m_torrent.valid_metadata()
++			int const nuvio_metadata_pipeline = 8;
++			while (!m_torrent.valid_metadata()
+ 				&& m_message_index != 0
+-				&& m_sent_requests.size() < 2
++				&& int(m_sent_requests.size()) < nuvio_metadata_pipeline
+ 				&& has_metadata())
+ 			{
+-				int const piece = m_tp.metadata_request(m_pc.has_metadata());
++				int const piece = m_tp.nuvio_metadata_request(m_pc.has_metadata(), m_sent_requests);
+ 				if (piece == -1) return;
+ 
+ 				m_sent_requests.push_back(piece);
