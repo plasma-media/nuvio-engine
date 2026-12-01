@@ -1,4 +1,5 @@
 #include "torrent/protocol_backend.hpp"
+#include "torrent/network_settings.hpp"
 #include "torrent/libtorrent_stream_bridge.hpp"
 #include "cache/disk_cache_manager.hpp"
 #include "storage/atomic_file.hpp"
@@ -109,11 +110,9 @@ lt::settings_pack make_settings(const ProtocolBackendConfig& config) {
     lt::settings_pack settings;
     const auto profile = torrent_profile_settings(config.torrent_profile);
     settings.set_str(lt::settings_pack::user_agent, "Nuvio Engine/0.1.7");
-    settings.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:0,[::]:0");
+    configure_port_mapping(settings, config);
     settings.set_bool(lt::settings_pack::enable_dht, true);
     settings.set_bool(lt::settings_pack::enable_lsd, true);
-    settings.set_bool(lt::settings_pack::enable_upnp, true);
-    settings.set_bool(lt::settings_pack::enable_natpmp, true);
     settings.set_bool(lt::settings_pack::announce_to_all_tiers, true);
     settings.set_bool(lt::settings_pack::announce_to_all_trackers, true);
     settings.set_bool(lt::settings_pack::close_redundant_connections, false);
@@ -144,6 +143,7 @@ lt::settings_pack make_settings(const ProtocolBackendConfig& config) {
     settings.set_int(
         lt::settings_pack::alert_mask,
         lt::alert_category::error |
+            lt::alert_category::port_mapping |
             lt::alert_category::peer |
             lt::alert_category::storage |
             lt::alert_category::tracker |
@@ -204,10 +204,12 @@ struct SessionBootstrap {
     std::string diagnostic;
     std::shared_ptr<storage::MemoryPieceStore> memory_store{};
     bool piece_files = false;
+    std::unique_ptr<PortSessionLease> port_session;
 };
 
 SessionBootstrap make_session_bootstrap(const ProtocolBackendConfig& config) {
-    SessionBootstrap bootstrap{lt::session_params(make_settings(config)), {}};
+    auto lease = std::make_unique<PortSessionLease>(state_root(config));
+    SessionBootstrap bootstrap{lt::session_params(make_settings(config)), {}, {}, false, std::move(lease)};
     if (config.storage_mode == NUVIO_ENGINE_STORAGE_MEMORY) {
         bootstrap.memory_store = std::make_shared<storage::MemoryPieceStore>();
         bootstrap.params.disk_io_constructor = memory_disk_io_constructor(bootstrap.memory_store);
@@ -529,6 +531,7 @@ public:
         }
         shutting_down_ = true;
         session_.set_alert_notify({});
+        stop_port_mapping();
         stream_bridge_->shutdown();
         for (const auto& [id, handle] : handles_) {
             if (!pending_removals_.contains(id)) {
@@ -543,6 +546,24 @@ public:
         }
         save_session_state();
         trim_disk_cache_on_shutdown();
+    }
+
+    void stop_port_mapping() {
+        // Drain queued successes before issuing explicit deletes. Turning both
+        // services off also closes mappings still pending discovery/creation.
+        static_cast<void>(pop_events());
+        port_mappings_.stop();
+        lt::settings_pack settings;
+        settings.set_bool(lt::settings_pack::enable_upnp, false);
+        settings.set_bool(lt::settings_pack::enable_natpmp, false);
+        session_.apply_settings(std::move(settings));
+        // Keep the session/network thread alive for bounded best-effort router
+        // replies, including late mappings; an offline router cannot hang close.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            session_.wait_for_alert(std::chrono::milliseconds(50));
+            static_cast<void>(pop_events());
+        }
     }
 
     void trim_disk_cache_on_shutdown() {
@@ -607,7 +628,9 @@ public:
         std::vector<BackendEvent> events;
         events.swap(queued_events_);
         for (const auto* alert : alerts) {
-            if (const auto* added = lt::alert_cast<lt::add_torrent_alert>(alert)) {
+            if (const auto* mapping = lt::alert_cast<lt::portmap_alert>(alert)) {
+                port_mappings_.mapped(static_cast<int>(mapping->mapping), mapping->external_port);
+            } else if (const auto* added = lt::alert_cast<lt::add_torrent_alert>(alert)) {
                 handle_added(*added, events);
             } else if (const auto* block = lt::alert_cast<lt::block_finished_alert>(alert)) {
                 stream_bridge_->handle_block_finished(*block);
@@ -874,6 +897,7 @@ private:
               bootstrap.memory_store ? 0 : config.disk_cache_capacity_bytes
           ),
           memory_store_(bootstrap.memory_store),
+          port_session_(std::move(bootstrap.port_session)),
           session_(std::move(bootstrap.params)) {
         if (!bootstrap.diagnostic.empty()) {
             queued_events_.push_back({
@@ -885,7 +909,7 @@ private:
             });
         }
         stream_bridge_ = std::make_unique<LibtorrentStreamBridge>(
-            config.listen_port,
+            0, // HTTP selects a loopback-only port independently of BitTorrent.
             config.memory_cache_capacity_bytes,
             memory_store_ ? config.memory_storage_capacity_bytes : config.disk_cache_capacity_bytes,
             std::chrono::milliseconds(config.stream_inactivity_timeout_milliseconds),
@@ -1945,7 +1969,11 @@ private:
     bool shutting_down_ = false;
     bool dht_ready_ = false;
     bool fast_session_tick_ = false;
+    std::unique_ptr<PortSessionLease> port_session_;
     lt::session session_;
+    PortMappingLifecycle port_mappings_{[this](int handle) {
+        session_.delete_port_mapping(lt::port_mapping_t{handle});
+    }};
     std::unique_ptr<LibtorrentStreamBridge> stream_bridge_;
 };
 

@@ -30,3 +30,25 @@ ctest --preset dev
 ## License
 
 Licensed under the [GNU General Public License v3.0 or later](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for dependency licensing.
+
+### BitTorrent port mapping
+
+`enable_port_mapping` (C) / `enablePortMapping` (Kotlin) defaults to true.
+Set it to false to disable both UPnP and NAT-PMP in libtorrent. `listen_port` /
+`listenPort` now controls the BitTorrent TCP/UDP port, rather than the local HTTP
+port. BitTorrent listens on all IPv4/IPv6 interfaces; HTTP still listens only on
+127.0.0.1 and selects its own port (use the prepared stream URL).
+
+With port 0, the application wrapper selects a port once, stores it at
+`dataDirectory/nuvio-engine-state/listen-port`, and supplies that port on subsequent
+starts. The native C backend provides the same persistence for direct C callers.
+Keep the data directory across restarts. An explicit nonzero port replaces the
+saved choice. Invalid saved state fails initialization instead of silently
+selecting another port; occupied ports never fall back to a random port.
+
+Close/destroy the previous engine before creating one with a different port or
+mapping setting. Destruction explicitly deletes observed libtorrent mappings,
+disables both mapper services (including pending mappings), and allows two seconds
+for router replies before continuing shutdown. Unreachable routers cannot block
+this cleanup indefinitely; router acknowledgement is best effort. Live port
+reconfiguration and concurrent engines sharing a data directory are unsupported.

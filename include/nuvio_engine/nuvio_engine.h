@@ -55,6 +55,7 @@ typedef struct nuvio_engine_config {
     const char* cache_directory;
     uint64_t memory_cache_capacity_bytes;
     uint64_t disk_cache_capacity_bytes;
+    /* BitTorrent port, 0 chooses once; persisted under data_directory. HTTP stays loopback. */
     uint16_t listen_port;
     uint16_t reserved_0;
     nuvio_engine_upload_mode upload_mode;
@@ -67,6 +68,8 @@ typedef struct nuvio_engine_config {
     nuvio_engine_torrent_profile torrent_profile;
     nuvio_engine_storage_mode storage_mode;
     uint64_t memory_storage_capacity_bytes;
+    /* 0 disables both UPnP and NAT-PMP; initialized to 1. */
+    uint32_t enable_port_mapping;
 } nuvio_engine_config;
 
 typedef uint32_t nuvio_engine_event_type;
