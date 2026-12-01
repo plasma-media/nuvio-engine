@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <string>
 
 namespace nuvio::scheduler {
 
@@ -23,6 +24,8 @@ struct StreamDemand {
     http::ByteRange range;
     DemandKind kind = DemandKind::reader;
     bool cold = false;
+    std::string stream_id{};
+    bool media = true;
 };
 
 struct StreamWindow {

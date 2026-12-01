@@ -1,4 +1,5 @@
 #include "torrent/libtorrent_stream_bridge.hpp"
+#include "nuvio_engine/file_selection.hpp"
 
 #include "cache/verified_piece_cache.hpp"
 #include "http/loopback_server.hpp"
@@ -245,6 +246,7 @@ struct LibtorrentStreamBridge::Impl {
         std::filesystem::path payload_path;
         std::shared_ptr<StreamActivity> activity;
         std::shared_ptr<StreamCounters> counters = std::make_shared<StreamCounters>();
+        bool media = true;
     };
 
     using PieceKey = cache::PieceCacheKey;
@@ -416,20 +418,8 @@ struct LibtorrentStreamBridge::Impl {
             )),
             std::make_shared<StreamActivity>(std::chrono::steady_clock::now()),
         };
+        route.media = is_playable_media_path(file.path);
         route.target = "/stream/" + route.stream_id;
-        std::vector<std::string> previous_streams;
-        {
-            std::lock_guard lock(routes_mutex);
-            for (const auto& [target, existing] : routes) {
-                static_cast<void>(target);
-                if (existing.torrent_id == id) {
-                    previous_streams.push_back(existing.stream_id);
-                }
-            }
-        }
-        for (const auto& stream_id : previous_streams) {
-            static_cast<void>(stop_stream(stream_id));
-        }
         {
             std::lock_guard lock(routes_mutex);
             routes.insert_or_assign(route.target, route);
@@ -438,7 +428,7 @@ struct LibtorrentStreamBridge::Impl {
         last_ready_pieces.erase(id);
         revoked_torrents.erase(id);
         if (route.file_size > 0) {
-            anchors.insert_or_assign(id, StreamAnchor{
+            anchors.insert_or_assign(route.stream_id, StreamAnchor{
                 route,
                 bounded_demand_range(route, {0, route.file_size - 1}, 0),
                 true,
@@ -1082,20 +1072,26 @@ struct LibtorrentStreamBridge::Impl {
                     std::ranges::none_of(partial->second, [](const bool finished) {
                         return finished;
                     }),
+                demand.route.stream_id,
+                demand.route.media,
             });
         }
-        const auto anchor = anchors.find(id);
-        if (demands.empty() && anchor != anchors.end()) {
-            handle = anchor->second.route.handle;
+        for (const auto& [stream_id, anchor] : anchors) {
+            if (anchor.route.torrent_id != id) {
+                continue;
+            }
+            const auto has_reader = std::ranges::any_of(active_demands, [&](const auto& entry) {
+                return entry.second.route.stream_id == stream_id && entry.second.needs_data;
+            });
+            if (has_reader) {
+                continue;
+            }
+            handle = anchor.route.handle;
             demands.push_back({
-                0,
-                anchor->second.route.file_offset,
-                anchor->second.route.file_size,
-                anchor->second.route.piece_size,
-                anchor->second.range,
-                anchor->second.prefetch
-                    ? scheduler::DemandKind::prefetch
-                    : scheduler::DemandKind::anchor,
+                0, anchor.route.file_offset, anchor.route.file_size,
+                anchor.route.piece_size, anchor.range,
+                anchor.prefetch ? scheduler::DemandKind::prefetch : scheduler::DemandKind::anchor,
+                false, stream_id, anchor.route.media,
             });
         }
         std::map<std::uint32_t, int> first_blocks;
@@ -1115,12 +1111,17 @@ struct LibtorrentStreamBridge::Impl {
         } catch (...) {
             return;
         }
-        if (const auto focused = active_demands.find(plan.focused_demand_id);
-            focused != active_demands.end()) {
-            anchors.insert_or_assign(id, StreamAnchor{
-                focused->second.route,
-                focused->second.range,
-                false,
+        std::map<std::string, std::uint64_t> newest_readers;
+        for (const auto& [demand_id, demand] : active_demands) {
+            if (demand.route.torrent_id == id) {
+                newest_readers[demand.route.stream_id] = std::max(
+                    newest_readers[demand.route.stream_id], demand_id);
+            }
+        }
+        for (const auto& [stream_id, demand_id] : newest_readers) {
+            const auto& demand = active_demands.at(demand_id);
+            anchors.insert_or_assign(stream_id, StreamAnchor{
+                demand.route, demand.range, false,
             });
         }
         const auto previous = current_schedules.find(id);
@@ -1130,17 +1131,6 @@ struct LibtorrentStreamBridge::Impl {
         if (!handle.has_value() || !handle->is_valid()) {
             current_schedules.erase(id);
             return;
-        }
-        if (combined.empty() && previous != current_schedules.end() &&
-            has_stream_for_torrent(id)) {
-            combined = previous->second.priorities;
-            for (auto& [piece, priority] : combined) {
-                static_cast<void>(piece);
-                if (priority == scheduler::PriorityClass::blocking ||
-                    priority == scheduler::PriorityClass::critical) {
-                    priority = scheduler::PriorityClass::playback;
-                }
-            }
         }
 
         try {
@@ -1161,25 +1151,12 @@ struct LibtorrentStreamBridge::Impl {
             } else {
                 std::vector<std::pair<lt::piece_index_t, lt::download_priority_t>> updates;
                 updates.reserve(previous->second.priorities.size() + combined.size());
-                std::unordered_set<std::uint32_t> partial;
-                if (memory_store && std::ranges::any_of(
-                        previous->second.priorities,
-                        [&combined](const auto& entry) { return !combined.contains(entry.first); }
-                    )) {
-                    std::vector<lt::partial_piece_info> queue;
-                    handle->get_download_queue(queue);
-                    for (const auto& entry : queue) {
-                        partial.insert(static_cast<std::uint32_t>(
-                            static_cast<int>(entry.piece_index)
-                        ));
-                    }
-                }
                 for (const auto& [piece, priority] : previous->second.priorities) {
                     static_cast<void>(priority);
                     if (!combined.contains(piece)) {
                         updates.emplace_back(
                             lt::piece_index_t(static_cast<int>(piece)),
-                            partial.contains(piece) ? lt::low_priority : lt::dont_download
+                            lt::dont_download
                         );
                     }
                 }
@@ -1215,6 +1192,14 @@ struct LibtorrentStreamBridge::Impl {
         const auto reset_deadline = [&](const std::uint32_t piece) {
             try {
                 handle->reset_piece_deadline(lt::piece_index_t(static_cast<int>(piece)));
+                // Nuvio's libtorrent reset demotes a deadline to low_priority.
+                // Restore the merged plan, including zero for closed streams.
+                const auto wanted = combined.find(piece);
+                handle->piece_priority(
+                    lt::piece_index_t(static_cast<int>(piece)),
+                    wanted == combined.end() ? lt::dont_download
+                        : download_priority_for(wanted->second, plan.cold)
+                );
             } catch (...) {
             }
             requested_reads.erase(PieceKey{id, piece});
@@ -1386,7 +1371,7 @@ struct LibtorrentStreamBridge::Impl {
 
     void remove_torrent(const std::string& id) {
         revoked_torrents.insert(id);
-        anchors.erase(id);
+        std::erase_if(anchors, [&](const auto& entry) { return entry.second.route.torrent_id == id; });
         retention.erase(id);
         resume_save_requests.erase(id);
         piece_cache.erase_torrent(id);
@@ -1697,7 +1682,7 @@ struct LibtorrentStreamBridge::Impl {
         const StreamRoute& route,
         const std::chrono::steady_clock::time_point now
     ) {
-        const auto anchor = anchors.find(route.torrent_id);
+        const auto anchor = anchors.find(route.stream_id);
         if (anchor == anchors.end() || route.piece_size == 0 || !route.handle.is_valid() ||
             !route.handle.in_session()) {
             return;

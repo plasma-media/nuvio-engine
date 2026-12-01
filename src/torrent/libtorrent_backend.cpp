@@ -394,25 +394,26 @@ public:
         focus_torrent(id);
         activate_torrent(id, torrent->second);
         touch_disk_cache(id);
-        if (pending_prepares_.contains(id)) {
-            throw std::runtime_error("stream preparation already pending");
-        }
         const auto metadata = torrent->second.torrent_file();
         if (!metadata || file_index >= static_cast<std::uint32_t>(metadata->num_files())) {
             throw std::runtime_error("selected torrent file is unavailable");
         }
         PendingPrepare prepare{request_id, file_index, std::move(file)};
-        if (torrent->second.status().is_seeding) {
+        if (torrent->second.status().is_seeding || stream_bridge_->has_stream_for_torrent(id)) {
+            torrent->second.unset_flags(lt::torrent_flags::upload_mode);
             queued_events_.push_back(prepared_event(torrent->second, id, prepare));
             return;
         }
-        pending_prepares_.emplace(id, std::move(prepare));
+        if (const auto pending = pending_prepares_.find(id); pending != pending_prepares_.end()) {
+            pending->second.push_back(std::move(prepare));
+            return;
+        }
+        pending_prepares_.emplace(id, std::vector<PendingPrepare>{std::move(prepare)});
         try {
             std::vector<lt::download_priority_t> priorities(
                 static_cast<std::size_t>(metadata->num_files()),
-                lt::dont_download
+                lt::default_priority
             );
-            priorities[static_cast<std::size_t>(file_index)] = lt::default_priority;
             torrent->second.prioritize_files(priorities);
         } catch (...) {
             pending_prepares_.erase(id);
@@ -467,13 +468,15 @@ public:
         }
         const auto prepare = pending_prepares_.find(id);
         if (prepare != pending_prepares_.end()) {
-            queued_events_.push_back({
-                BackendEventType::torrent_error,
-                prepare->second.request_id,
-                id,
-                "stream preparation cancelled by torrent removal",
-                {},
-            });
+            for (const auto& request : prepare->second) {
+                queued_events_.push_back({
+                    BackendEventType::torrent_error,
+                    request.request_id,
+                    id,
+                    "stream preparation cancelled by torrent removal",
+                    {},
+                });
+            }
             pending_prepares_.erase(prepare);
         }
     }
@@ -483,7 +486,7 @@ public:
         const std::string& stream_id
     ) override {
         auto torrent_id = stream_bridge_->stop_stream(stream_id);
-        if (!torrent_id.empty()) {
+        if (!torrent_id.empty() && !stream_bridge_->has_stream_for_torrent(torrent_id)) {
             mark_warm(torrent_id);
             const auto torrent = handles_.find(torrent_id);
             if (torrent != handles_.end() && torrent->second.is_valid() &&
@@ -1228,6 +1231,9 @@ private:
     }
 
     void mark_warm(const std::string& id) {
+        if (stream_bridge_->has_stream_for_torrent(id)) {
+            return;
+        }
         warm_since_.try_emplace(id, std::chrono::steady_clock::now());
     }
 
@@ -1790,31 +1796,33 @@ private:
         if (pending == pending_prepares_.end()) {
             return;
         }
-        if (alert.error) {
-            events.push_back({
-                BackendEventType::torrent_error,
-                pending->second.request_id,
-                id,
-                alert.error.message(),
-                {},
-            });
-        } else {
-            try {
-                alert.handle.unset_flags(lt::torrent_flags::upload_mode);
-                events.push_back(prepared_event(alert.handle, id, pending->second));
-                request_resume_save(
-                    alert.handle,
-                    lt::torrent_handle::only_if_modified |
-                        lt::torrent_handle::save_info_dict
-                );
-            } catch (const std::exception& error) {
+        for (const auto& request : pending->second) {
+            if (alert.error) {
                 events.push_back({
                     BackendEventType::torrent_error,
-                    pending->second.request_id,
+                    request.request_id,
                     id,
-                    error.what(),
+                    alert.error.message(),
                     {},
                 });
+            } else {
+                try {
+                    alert.handle.unset_flags(lt::torrent_flags::upload_mode);
+                    events.push_back(prepared_event(alert.handle, id, request));
+                    request_resume_save(
+                        alert.handle,
+                        lt::torrent_handle::only_if_modified |
+                            lt::torrent_handle::save_info_dict
+                    );
+                } catch (const std::exception& error) {
+                    events.push_back({
+                        BackendEventType::torrent_error,
+                        request.request_id,
+                        id,
+                        error.what(),
+                        {},
+                    });
+                }
             }
         }
         pending_prepares_.erase(pending);
@@ -1839,13 +1847,15 @@ private:
             }
             return;
         }
-        events.push_back({
-            BackendEventType::torrent_error,
-            pending->second.request_id,
-            id,
-            alert.error.message(),
-            {},
-        });
+        for (const auto& request : pending->second) {
+            events.push_back({
+                BackendEventType::torrent_error,
+                request.request_id,
+                id,
+                alert.error.message(),
+                {},
+            });
+        }
         pending_prepares_.erase(pending);
     }
 
@@ -1914,7 +1924,7 @@ private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> warm_since_;
     std::unordered_set<std::string> quiesced_torrents_;
     std::vector<PendingDiskReclaim> pending_disk_reclaims_;
-    std::unordered_map<std::string, PendingPrepare> pending_prepares_;
+    std::unordered_map<std::string, std::vector<PendingPrepare>> pending_prepares_;
     std::unordered_map<std::string, std::uint64_t> pending_removals_;
     std::unordered_set<RequestContext*> pending_resume_saves_;
     std::unordered_set<std::string> pending_cache_unloads_;

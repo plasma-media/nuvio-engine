@@ -21,7 +21,7 @@ void merge_schedule(
 
 }
 
-StreamDemandPlan build_stream_demand_plan(
+static StreamDemandPlan build_single_stream_plan(
     std::vector<StreamDemand> demands,
     const StreamWindow& window
 ) {
@@ -126,6 +126,50 @@ StreamDemandPlan build_stream_demand_plan(
     }
 
     result.pieces.reserve(combined.size());
+    for (const auto& [piece, priority] : combined) {
+        result.pieces.push_back({piece, priority});
+    }
+    std::ranges::stable_sort(result.pieces, {}, &PiecePriority::priority);
+    return result;
+}
+
+StreamDemandPlan build_stream_demand_plan(
+    std::vector<StreamDemand> demands, const StreamWindow& window
+) {
+    std::map<std::string, std::vector<StreamDemand>> streams;
+    for (auto& demand : demands) {
+        streams[demand.stream_id].push_back(std::move(demand));
+    }
+    StreamDemandPlan result;
+    std::map<std::uint32_t, PriorityClass> combined;
+    std::set<std::uint32_t> ordered;
+    // Readers within one URL retain seek semantics; each URL gets its own window.
+    // Schedule media before auxiliary files regardless of request arrival order.
+    for (const bool media : {true, false}) {
+        for (auto& [id, readers] : streams) {
+            static_cast<void>(id);
+            if (readers.front().media != media) {
+                continue;
+            }
+            auto plan = build_single_stream_plan(readers, window);
+            if (!media) {
+                for (auto& piece : plan.pieces) {
+                    piece.priority = PriorityClass::readahead;
+                }
+                plan.deadline_order.clear();
+            }
+            merge_schedule(combined, plan.pieces);
+            for (const auto piece : plan.deadline_order) {
+                if (ordered.insert(piece).second) {
+                    result.deadline_order.push_back(piece);
+                }
+            }
+            if (result.focused_demand_id == 0 || media) {
+                result.focused_demand_id = plan.focused_demand_id;
+                result.cold = plan.cold;
+            }
+        }
+    }
     for (const auto& [piece, priority] : combined) {
         result.pieces.push_back({piece, priority});
     }
