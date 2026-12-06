@@ -36,6 +36,7 @@ if [[ ! -x "$toolchain/clang" ]]; then
     exit 2
 fi
 mkdir -p "$real_output_root"
+ndk_real_root=$(cd "$ndk_root" && pwd -P)
 
 # OpenSSL's generated make dependencies do not quote paths with spaces. Use a
 # short-lived, deterministic symlink while keeping every artifact in the
@@ -172,6 +173,10 @@ for index in "${!abis[@]}"; do
             "-ffile-prefix-map=$real_output_root=/usr/src/openssl" \
             "-fdebug-prefix-map=$output_root=/usr/src/openssl" \
             "-fdebug-prefix-map=$real_output_root=/usr/src/openssl" \
+            "-ffile-prefix-map=$ndk_root=/opt/android-ndk" \
+            "-fdebug-prefix-map=$ndk_root=/opt/android-ndk" \
+            "-ffile-prefix-map=$ndk_real_root=/opt/android-ndk" \
+            "-fdebug-prefix-map=$ndk_real_root=/opt/android-ndk" \
             -Wno-macro-redefined
         make -s -j"$jobs" build_sw
         make -s install_sw DESTDIR="$build_directory/stage"
