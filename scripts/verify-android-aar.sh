@@ -36,7 +36,7 @@ if ! nuvio_license=$(unzip -p "$temporary/classes.jar" META-INF/NUVIO_ENGINE_LIC
     echo "AAR project license is missing or does not match" >&2
     exit 1
 fi
-if ! rg -q '^META-INF/NUVIO_ENGINE_THIRD_PARTY_NOTICES\.md$' <<< "$license_entries"; then
+if ! grep -Eq '^META-INF/NUVIO_ENGINE_THIRD_PARTY_NOTICES\.md$' <<< "$license_entries"; then
     echo "AAR does not package Nuvio third-party notices" >&2
     exit 1
 fi
@@ -44,22 +44,22 @@ if ! openssl_license=$(unzip -p "$temporary/classes.jar" META-INF/OPENSSL_LICENS
     echo "AAR does not package the OpenSSL license" >&2
     exit 1
 fi
-if ! rg -q 'Apache License' <<< "$openssl_license"; then
+if ! grep -Eq 'Apache License' <<< "$openssl_license"; then
     echo "AAR does not package the OpenSSL license" >&2
     exit 1
 fi
 if ! libtorrent_license=$(unzip -p "$temporary/classes.jar" META-INF/LIBTORRENT_LICENSE.txt) \
-    || ! rg -q 'Apple Public Source License' <<< "$libtorrent_license"; then
+    || ! grep -Eq 'Apple Public Source License' <<< "$libtorrent_license"; then
     echo "AAR does not package libtorrent and its bundled license notices" >&2
     exit 1
 fi
 if ! try_signal_license=$(unzip -p "$temporary/classes.jar" META-INF/TRY_SIGNAL_LICENSE.txt) \
-    || ! rg -q 'BSD 3-Clause License' <<< "$try_signal_license"; then
+    || ! grep -Eq 'BSD 3-Clause License' <<< "$try_signal_license"; then
     echo "AAR does not package the try_signal license" >&2
     exit 1
 fi
 if ! boost_license=$(unzip -p "$temporary/classes.jar" META-INF/BOOST_LICENSE_1_0.txt) \
-    || ! rg -q 'Boost Software License' <<< "$boost_license"; then
+    || ! grep -Eq 'Boost Software License' <<< "$boost_license"; then
     echo "AAR does not package the Boost license" >&2
     exit 1
 fi
@@ -81,7 +81,7 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     unexpected=$(
         "$readelf" -d "$library" \
             | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' \
-            | rg -v '^(libc|libdl|libm|liblog|libandroid)\.so$' || true
+            | grep -Ev '^(libc|libdl|libm|liblog|libandroid)\.so$' || true
     )
     if [[ -n "$unexpected" ]]; then
         echo "$abi has unexpected dynamic dependencies: $unexpected" >&2
@@ -89,12 +89,12 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     fi
 
     symbols=$("$nm" -D --defined-only "$library")
-    rg -q ' nuvio_engine_create(@@NUVIO_ENGINE_0\.1)?$' <<< "$symbols"
-    rg -q ' nuvio_engine_reclaim_disk_cache(@@NUVIO_ENGINE_0\.1)?$' <<< "$symbols"
-    rg -q ' Java_com_nuvio_engine_internal_NativeBridge_nativeCreate(@@NUVIO_ENGINE_0\.1)?$' <<< "$symbols"
+    grep -Eq ' nuvio_engine_create(@@NUVIO_ENGINE_0\.1)?$' <<< "$symbols"
+    grep -Eq ' nuvio_engine_reclaim_disk_cache(@@NUVIO_ENGINE_0\.1)?$' <<< "$symbols"
+    grep -Eq ' Java_com_nuvio_engine_internal_NativeBridge_nativeCreate(@@NUVIO_ENGINE_0\.1)?$' <<< "$symbols"
     unexpected_symbols=$(
         awk '{print $NF}' <<< "$symbols" \
-            | rg -v '^(NUVIO_ENGINE_0\.1|nuvio_engine_[A-Za-z0-9_]+(@@NUVIO_ENGINE_0\.1)?|Java_com_nuvio_engine_internal_NativeBridge_[A-Za-z0-9_]+(@@NUVIO_ENGINE_0\.1)?)$' \
+            | grep -Ev '^(NUVIO_ENGINE_0\.1|nuvio_engine_[A-Za-z0-9_]+(@@NUVIO_ENGINE_0\.1)?|Java_com_nuvio_engine_internal_NativeBridge_[A-Za-z0-9_]+(@@NUVIO_ENGINE_0\.1)?)$' \
             || true
     )
     if [[ -n "$unexpected_symbols" ]]; then
@@ -104,16 +104,21 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
 
     binary_strings="$temporary/$abi.strings"
     "$strings_tool" "$library" > "$binary_strings"
-    if ! rg -q '^OpenSSL 3\.5\.9 ' "$binary_strings"; then
-        echo "$abi does not contain the pinned OpenSSL 3.5.9 provider" >&2
+    if ! grep -Eq '^OpenSSL 3\.5\.10 ' "$binary_strings"; then
+        echo "$abi does not contain the pinned OpenSSL 3.5.10 provider" >&2
         exit 1
     fi
-    if ! rg -q 'libtorrent/2\.0\.16' "$binary_strings"; then
+    if ! grep -Eq 'libtorrent/2\.0\.16' "$binary_strings"; then
         echo "$abi does not contain the pinned libtorrent 2.0.16 backend" >&2
         exit 1
     fi
-    if rg -q '/nuvio-openssl-|/var/folders/|/reproducible-android/run-|/home/alternativ/' "$binary_strings"; then
-        echo "$abi leaks an OpenSSL build-machine path" >&2
+    # Any builder-specific location (any user, macOS, CI runner, scratch dirs,
+    # AGP's .cxx hash directories). The NDK's own linker banner is a known
+    # constant that names the NDK build farm, not the machine building the AAR.
+    leaked=$(grep -E '/(home|Users|runner|tmp|mnt|var/folders)/|/\.cxx/|/reproducible-android/|/nuvio-openssl-' "$binary_strings" \
+        | grep -Ev '^Linker: LLD [0-9.]+ \(/mnt/disks/build-disk/' || true)
+    if [[ -n "$leaked" ]]; then
+        echo "$abi leaks a build-machine path: $(head -n 3 <<< "$leaked")" >&2
         exit 1
     fi
 done

@@ -4,8 +4,8 @@ set -euo pipefail
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795478400}
 export TZ=UTC LC_ALL=C
 
-openssl_version=3.5.9
-openssl_sha256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+openssl_version=3.5.10
+openssl_sha256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 openssl_url="https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz"
 text_template_version=1.61
 text_template_sha256=a295ea7d1ef241ae2640c1f7864b628f8e6f99ec14fb1da781b2f5f2168dcf09
@@ -105,7 +105,7 @@ source_root="$output_root/src/openssl-${openssl_version}"
 if [[ ! -f "$source_root/Configure" ]]; then
     tar -xzf "$archive" -C "$output_root/src"
 fi
-buildinfo_patch="$(cd "$(dirname "$0")/.." && pwd)/cmake/patches/openssl-3.5.9-reproducible-buildinfo.patch"
+buildinfo_patch="$(cd "$(dirname "$0")/.." && pwd)/cmake/patches/openssl-3.5.10-reproducible-buildinfo.patch"
 if [[ ! -d "$source_root/.git" ]]; then
     git -C "$source_root" init --quiet
 fi

@@ -35,8 +35,8 @@ Android, Apple, Linux, and Windows distributions package the complete Boost Soft
 Android, Apple, Linux, and Windows release binaries statically link a source-built OpenSSL TLS provider.
 
 - Project: https://www.openssl.org/
-- Android pinned release: `3.5.9` LTS
-- Android archive SHA-256: `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`
+- Android pinned release: `3.5.10` LTS
+- Android archive SHA-256: `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`
 - Other platforms retain `3.5.7` LTS, archive SHA-256 `a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8`
 - License: Apache License 2.0
 

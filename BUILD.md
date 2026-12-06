@@ -50,7 +50,7 @@ before retrying.
 | Android CMake | 4.1.2 | sdkmanager repository checksum; Linux ZIP SHA-1 `c8c4f1c19b75c56f28b9dcf1af928d25cf1a1471` |
 | Boost | 1.86.0 | SHA-256 `1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b` |
 | libtorrent | v2.0.16, commit `0a49da5d07a961b8f3e423a3a2ca83517ad8b37d` | release tarball SHA-256 `8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b` |
-| OpenSSL | 3.5.9, latest 3.5 LTS as checked 2026-12-01 | SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a` |
+| OpenSSL | 3.5.10 (security release 2026-12-01), latest 3.5 LTS as checked 2026-12-07 | SHA-256 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` |
 | Perl Text::Template (build only) | 1.61 | SHA-256 `a295ea7d1ef241ae2640c1f7864b628f8e6f99ec14fb1da781b2f5f2168dcf09` |
 | Gradle | 8.13 | wrapper SHA-256 `20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78` |
 | AGP / Kotlin | 8.13.2 / 2.3.0 | pinned in platform/android/build.gradle.kts |

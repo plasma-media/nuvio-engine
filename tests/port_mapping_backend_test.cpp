@@ -2,6 +2,8 @@
 #include "torrent/libtorrent_test_hooks.hpp"
 #include "torrent/protocol_backend.hpp"
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/error_code.hpp>
 #include <libtorrent/stack_allocator.hpp>
@@ -10,6 +12,8 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <thread>
 
 // Backend-level port mapping tests. They exercise the real LibtorrentBackend
 // (alert dispatch -> lifecycle -> delete_port_mapping) with router replies
@@ -26,7 +30,7 @@ struct Fixture {
     std::shared_ptr<LibtorrentTestHooks> hooks = std::make_shared<LibtorrentTestHooks>();
     std::unique_ptr<nuvio::torrent::ProtocolBackend> backend;
 
-    explicit Fixture(const bool enable_port_mapping) {
+    explicit Fixture(const bool enable_port_mapping, const std::uint16_t listen_port = 0) {
         nuvio::torrent::ProtocolBackendConfig config{};
         config.upload_mode = NUVIO_ENGINE_UPLOAD_UNLIMITED;
         config.state_directory = (root / "data").string();
@@ -36,6 +40,7 @@ struct Fixture {
         config.stream_inactivity_timeout_milliseconds = 30000;
         config.warm_torrent_timeout_milliseconds = 30000;
         config.enable_port_mapping = enable_port_mapping;
+        config.listen_port = listen_port;
         config.test_hooks = hooks;
         std::filesystem::create_directories(root / "data");
         std::filesystem::create_directories(root / "cache");
@@ -173,4 +178,24 @@ NUVIO_TEST("backend does not wait for NAT-PMP, which never acknowledges a deleti
     const auto elapsed = fixture.shutdown_time();
     NUVIO_EXPECT_EQ(fixture.deleted(), (std::vector<int>{0}));
     NUVIO_EXPECT_TRUE(elapsed < Milliseconds(1000));
+}
+
+NUVIO_TEST("backend reports a BitTorrent listen port that another process holds") {
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::acceptor occupied(io, {boost::asio::ip::tcp::v4(), 0});
+    const auto port = occupied.local_endpoint().port();
+    Fixture fixture(false, port);
+    std::string message;
+    for (int attempt = 0; attempt < 100 && message.empty(); ++attempt) {
+        for (const auto& event : fixture.backend->pop_events()) {
+            if (event.type == nuvio::torrent::BackendEventType::torrent_error &&
+                event.torrent_id.empty() &&
+                event.message.find("listen port " + std::to_string(port)) != std::string::npos) {
+                message = event.message;
+            }
+        }
+        std::this_thread::sleep_for(Milliseconds(50));
+    }
+    NUVIO_EXPECT_TRUE(!message.empty());
+    NUVIO_EXPECT_TRUE(message.find("unavailable") != std::string::npos);
 }

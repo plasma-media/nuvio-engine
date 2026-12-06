@@ -8,7 +8,7 @@ plugins {
     `maven-publish`
 }
 
-val opensslVersion = "3.5.9"
+val opensslVersion = "3.5.10"
 val androidNdkVersion = "29.0.14206865"
 val engineRepository = rootProject.layout.projectDirectory.dir("../..")
 val opensslOutput = rootProject.layout.projectDirectory.dir(".deps/openssl-$opensslVersion")
@@ -17,7 +17,7 @@ val prepareAndroidOpenSsl = rootProject.tasks.register<Exec>("prepareAndroidOpen
     group = "build setup"
     description = "Builds pinned static OpenSSL libraries for every Android ABI"
     inputs.file(engineRepository.file("scripts/build-android-openssl.sh"))
-    inputs.file(engineRepository.file("cmake/patches/openssl-3.5.9-reproducible-buildinfo.patch"))
+    inputs.file(engineRepository.file("cmake/patches/openssl-3.5.10-reproducible-buildinfo.patch"))
     inputs.property("opensslVersion", opensslVersion)
     outputs.dirs(
         listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").map { abi ->

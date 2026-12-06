@@ -667,6 +667,8 @@ public:
                 );
             } else if (const auto* mapping_error = lt::alert_cast<lt::portmap_error_alert>(alert)) {
                 port_mappings_.failed(static_cast<int>(mapping_error->mapping));
+            } else if (const auto* listen_failed = lt::alert_cast<lt::listen_failed_alert>(alert)) {
+                handle_listen_failed(*listen_failed, events);
             } else if (const auto* added = lt::alert_cast<lt::add_torrent_alert>(alert)) {
                 handle_added(*added, events);
             } else if (const auto* block = lt::alert_cast<lt::block_finished_alert>(alert)) {
@@ -1848,6 +1850,28 @@ private:
         request_resume_save(alert.handle, lt::torrent_handle::save_info_dict);
     }
 
+    // The persistent BitTorrent port is never replaced by another one, so a port
+    // another process holds leaves incoming connections broken. Surface it as an
+    // engine diagnostic (one event per port and socket type, not per interface).
+    void handle_listen_failed(
+        const lt::listen_failed_alert& alert,
+        std::vector<BackendEvent>& events
+    ) {
+        const auto key = std::to_string(alert.port) + '/' +
+            std::to_string(static_cast<int>(alert.socket_type));
+        if (!reported_listen_failures_.insert(key).second) {
+            return;
+        }
+        events.push_back({
+            BackendEventType::torrent_error,
+            0,
+            {},
+            "BitTorrent listen port " + std::to_string(alert.port) + " is unavailable: " +
+                alert.message(),
+            {},
+        });
+    }
+
     void handle_error(const lt::torrent_error_alert& alert, std::vector<BackendEvent>& events) {
         auto* context = alert.handle.userdata().get<RequestContext>();
         events.push_back({
@@ -2016,6 +2040,7 @@ private:
     std::string last_disk_cache_error_;
     bool shutting_down_ = false;
     bool port_mapping_enabled_ = true;
+    std::unordered_set<std::string> reported_listen_failures_;
     std::shared_ptr<LibtorrentTestHooks> test_hooks_;
     bool dht_ready_ = false;
     bool fast_session_tick_ = false;
