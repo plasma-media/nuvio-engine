@@ -135,7 +135,10 @@ def main():
         parser.error(f"Remove previous build workspace explicitly: {work}")
     env = os.environ.copy()
     env.update(SOURCE_DATE_EPOCH="1795478400", TZ="UTC", LC_ALL="C",
-               ANDROID_HOME=str(sdk), NUVIO_BUILD_JOBS=str(args.jobs),
+               ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
+               # CI images preset these to another NDK; the verifier and Gradle must use the pin.
+               ANDROID_NDK_HOME=str(sdk / f"ndk/{NDK}"), ANDROID_NDK_ROOT=str(sdk / f"ndk/{NDK}"),
+               NUVIO_BUILD_JOBS=str(args.jobs),
                CMAKE_BUILD_PARALLEL_LEVEL=str(args.jobs))
     env.setdefault("GRADLE_OPTS", "-Dorg.gradle.internal.repository.max.retries=10 "
                    "-Dorg.gradle.internal.repository.initial.backoff=2000")
