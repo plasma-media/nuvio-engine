@@ -48,6 +48,18 @@ def git_state():
         return {"commit": None, "dirty": None}
 
 
+def run_with_retries(command, cwd, env, guard_path, attempts=3, delay=90):
+    """Dependency resolution hits Maven Central/Google rate limits (HTTP 429) on shared CI networks."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return run(command, cwd, env, guard_path)
+        except subprocess.CalledProcessError:
+            if attempt == attempts:
+                raise
+            print(f"::warning::{command[0]} failed (attempt {attempt}/{attempts}); retrying in {delay}s", flush=True)
+            time.sleep(delay)
+
+
 def run(command, cwd, env, guard_path=ROOT):
     disk_guard(guard_path)
     process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
@@ -125,6 +137,8 @@ def main():
     env.update(SOURCE_DATE_EPOCH="1795478400", TZ="UTC", LC_ALL="C",
                ANDROID_HOME=str(sdk), NUVIO_BUILD_JOBS=str(args.jobs),
                CMAKE_BUILD_PARALLEL_LEVEL=str(args.jobs))
+    env.setdefault("GRADLE_OPTS", "-Dorg.gradle.internal.repository.max.retries=10 "
+                   "-Dorg.gradle.internal.repository.initial.backoff=2000")
     env["PATH"] = str(sdk / f"cmake/{CMAKE}/bin") + os.pathsep + env["PATH"]
     results = []
     if args.resume_first:
@@ -156,9 +170,9 @@ def main():
                 with tarfile.open(downloads / name) as archive:
                     archive.extractall(deps, filter="data")
             env["NUVIO_ANDROID_DEPS_ROOT"] = str(deps)
-            run(["./gradlew", "--no-daemon", "--no-build-cache", "--max-workers=1",
-                 ":engine:compileReleaseKotlin", ":engine:assembleRelease"],
-                tree / "platform/android", env, work_guard)
+            run_with_retries(["./gradlew", "--no-daemon", "--no-build-cache", "--max-workers=1",
+                              ":engine:compileReleaseKotlin", ":engine:assembleRelease"],
+                             tree / "platform/android", env, work_guard)
             original = tree / "platform/android/engine/build/outputs/aar/engine-release.aar"
             aar = args.output / f"nuvio-engine-android-build{number}.aar"
             aar.write_bytes(canonical_zip(original.read_bytes()))
