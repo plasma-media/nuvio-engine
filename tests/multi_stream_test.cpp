@@ -133,3 +133,108 @@ NUVIO_TEST("two loopback Range clients read separate files of one local torrent"
         NUVIO_EXPECT_EQ(priority, lt::dont_download);
     }
 }
+
+namespace {
+// Registers one file of a fresh incomplete torrent and returns the priority the
+// bridge gives its first piece.
+lt::download_priority_t first_piece_priority_for(const std::string& name) {
+    using namespace std::chrono_literals;
+    namespace lt = libtorrent;
+    const auto root = std::filesystem::temp_directory_path() /
+        ("nuvio-media-class-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup() { std::error_code error; std::filesystem::remove_all(root, error); }
+    } cleanup{root};
+    std::filesystem::create_directories(root / "disc");
+    const std::string payload(65536, 'M');
+    std::ofstream(root / "disc" / name, std::ios::binary) << payload;
+    lt::file_storage files;
+    files.add_file("disc/" + name, static_cast<std::int64_t>(payload.size()));
+    lt::create_torrent creator(files, 16384, lt::create_torrent::v1_only);
+    lt::set_piece_hashes(creator, root.string());
+    auto metadata = std::make_shared<lt::torrent_info>(creator.generate());
+    lt::settings_pack settings;
+    settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+    settings.set_bool(lt::settings_pack::enable_dht, false);
+    settings.set_bool(lt::settings_pack::enable_lsd, false);
+    settings.set_bool(lt::settings_pack::enable_upnp, false);
+    settings.set_bool(lt::settings_pack::enable_natpmp, false);
+    lt::session session(settings);
+    lt::add_torrent_params params;
+    params.ti = metadata;
+    params.save_path = (root / "empty").string();
+    params.flags &= ~lt::torrent_flags::paused;
+    params.flags &= ~lt::torrent_flags::auto_managed;
+    auto handle = session.add_torrent(params);
+    const auto id = lt::aux::to_hex(metadata->info_hashes().v1);
+    nuvio::torrent::LibtorrentStreamBridge bridge(0, 1024 * 1024, 0, 30s, false);
+    const auto stream = bridge.register_stream(handle, id, 0,
+        {"disc/" + name, 0, payload.size()});
+    const auto priority = handle.get_piece_priorities().at(0);
+    bridge.stop_stream(stream.stream_id);
+    return priority;
+}
+}
+
+NUVIO_TEST("a single explicitly prepared stream gets the full plan whatever its extension") {
+    namespace lt = libtorrent;
+    NUVIO_EXPECT_EQ(first_piece_priority_for("00000.m2ts"), lt::top_priority);
+    NUVIO_EXPECT_EQ(first_piece_priority_for("VTS_01_1.vob"), lt::top_priority);
+    NUVIO_EXPECT_EQ(first_piece_priority_for("00000.unknownext"), lt::top_priority);
+    NUVIO_EXPECT_EQ(first_piece_priority_for("movie.srt"), lt::low_priority);
+}
+
+NUVIO_TEST("removing a torrent drops the anchors of all its live streams") {
+    namespace lt = libtorrent;
+    using namespace std::chrono_literals;
+    const auto root = std::filesystem::temp_directory_path() /
+        ("nuvio-remove-anchors-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup() { std::error_code error; std::filesystem::remove_all(root, error); }
+    } cleanup{root};
+    std::filesystem::create_directories(root / "set");
+    const std::string first_file(32768, 'A');
+    const std::string second_file(32768, 'B');
+    std::ofstream(root / "set/a.mkv", std::ios::binary) << first_file;
+    std::ofstream(root / "set/b.mkv", std::ios::binary) << second_file;
+    lt::file_storage files;
+    files.add_file("set/a.mkv", static_cast<std::int64_t>(first_file.size()));
+    files.add_file("set/b.mkv", static_cast<std::int64_t>(second_file.size()));
+    lt::create_torrent creator(files, 16384, lt::create_torrent::v1_only);
+    lt::set_piece_hashes(creator, root.string());
+    auto metadata = std::make_shared<lt::torrent_info>(creator.generate());
+    lt::settings_pack settings;
+    settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+    settings.set_bool(lt::settings_pack::enable_dht, false);
+    settings.set_bool(lt::settings_pack::enable_lsd, false);
+    settings.set_bool(lt::settings_pack::enable_upnp, false);
+    settings.set_bool(lt::settings_pack::enable_natpmp, false);
+    lt::session session(settings);
+    lt::add_torrent_params params;
+    params.ti = metadata;
+    params.save_path = (root / "empty").string();
+    params.flags &= ~lt::torrent_flags::paused;
+    params.flags &= ~lt::torrent_flags::auto_managed;
+    auto handle = session.add_torrent(params);
+    const auto id = lt::aux::to_hex(metadata->info_hashes().v1);
+    nuvio::torrent::LibtorrentStreamBridge bridge(0, 1024 * 1024, 0, 30s, false);
+    static_cast<void>(bridge.register_stream(handle, id, 0,
+        {"set/a.mkv", 0, first_file.size()}));
+    static_cast<void>(bridge.register_stream(handle, id, 1,
+        {"set/b.mkv", first_file.size(), second_file.size()}));
+    // Both live streams hold their own window: first piece top, rest of the file default.
+    NUVIO_EXPECT_EQ(handle.get_piece_priorities(), (std::vector<lt::download_priority_t>{
+        lt::top_priority, lt::default_priority, lt::top_priority, lt::default_priority}));
+    bridge.remove_torrent(id);
+    NUVIO_EXPECT_EQ(bridge.statistics().active_streams, std::uint32_t(0));
+    // The torrent comes back and only one file is prepared: the removed streams'
+    // anchors must not resurrect demand for the other file.
+    static_cast<void>(bridge.register_stream(handle, id, 0,
+        {"set/a.mkv", 0, first_file.size()}));
+    NUVIO_EXPECT_EQ(handle.get_piece_priorities(), (std::vector<lt::download_priority_t>{
+        lt::top_priority, lt::default_priority, lt::dont_download, lt::dont_download}));
+}

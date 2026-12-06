@@ -2,6 +2,10 @@
 
 #include "nuvio_engine/nuvio_engine.h"
 
+#if defined(NUVIO_ENGINE_EXPECT_LIBTORRENT)
+#include <libtorrent/version.hpp>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -266,10 +270,13 @@ NUVIO_TEST("C API reports its version") {
 
 NUVIO_TEST("C API reports protocol backend availability") {
 #if defined(NUVIO_ENGINE_EXPECT_LIBTORRENT)
+    // The pin differs per platform (Android ships 2.0.16, others 2.0.12): the
+    // engine must report exactly the libtorrent it was compiled against.
     NUVIO_EXPECT_EQ(
         std::string(nuvio_engine_protocol_backend_version()),
-        std::string("2.0.12.0")
+        std::string(LIBTORRENT_VERSION)
     );
+    NUVIO_EXPECT_TRUE(std::string(LIBTORRENT_VERSION).starts_with("2.0."));
 #else
     NUVIO_EXPECT_EQ(
         std::string(nuvio_engine_protocol_backend_version()),

@@ -7,10 +7,24 @@
 namespace nuvio::torrent {
 namespace {
 
-constexpr std::array<std::string_view, 19> playable_extensions{
-    ".aac", ".avi", ".flac", ".flv", ".m3u8", ".m4v", ".mkv",
-    ".mov", ".mp3", ".mp4", ".mpeg", ".mpg", ".ogg", ".ts",
-    ".vp8", ".wav", ".webm", ".wmv", ".wma",
+// Containers and audio formats a player can open. Disc and camera transport
+// streams (.m2ts/.mts/.vob) and common phone/audio formats must be included: a
+// file outside this list is treated as auxiliary (subtitles, artwork) by the
+// stream scheduler whenever a media stream is active next to it.
+constexpr std::array<std::string_view, 36> playable_extensions{
+    ".3g2", ".3gp", ".aac", ".ac3", ".asf", ".avi", ".divx", ".dts", ".eac3",
+    ".f4v", ".flac", ".flv", ".m2ts", ".m2v", ".m3u8", ".m4a", ".m4v", ".mka",
+    ".mkv", ".mov", ".mp3", ".mp4", ".mpeg", ".mpg", ".mts", ".ogg", ".ogv",
+    ".opus", ".ts", ".vob", ".vp8", ".wav", ".webm", ".wma", ".wmv", ".mxf",
+};
+
+// Files that ride along with a media stream (subtitles, artwork, metadata). Only
+// these are demoted to background priority next to an active stream; any other
+// file, including one with an unknown extension, is scheduled as media.
+constexpr std::array<std::string_view, 27> auxiliary_extensions{
+    ".ass", ".bmp", ".cue", ".gif", ".idx", ".jpeg", ".jpg", ".json", ".log",
+    ".md", ".nfo", ".pdf", ".png", ".sfv", ".smi", ".srt", ".ssa", ".sub",
+    ".sup", ".svg", ".txt", ".url", ".vtt", ".webp", ".xml", ".md5", ".sha1",
 };
 
 std::string lowercase(std::string_view value) {
@@ -47,6 +61,13 @@ std::optional<std::size_t> largest_file(
 bool is_playable_media_path(const std::string_view path) {
     const auto normalized = lowercase(path);
     return std::ranges::any_of(playable_extensions, [&](const std::string_view extension) {
+        return normalized.ends_with(extension);
+    });
+}
+
+bool is_auxiliary_file_path(const std::string_view path) {
+    const auto normalized = lowercase(path);
+    return std::ranges::any_of(auxiliary_extensions, [&](const std::string_view extension) {
         return normalized.ends_with(extension);
     });
 }

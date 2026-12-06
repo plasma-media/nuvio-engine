@@ -60,3 +60,33 @@ NUVIO_TEST("invalid explicit indices fail even with a matching hint") {
         NUVIO_EXPECT_EQ(result.reason, SelectionReason::invalid_index);
     }
 }
+
+NUVIO_TEST("disc, camera and phone containers count as playable media") {
+    for (const auto path : {"BDMV/STREAM/00000.m2ts", "VIDEO_TS/VTS_01_1.VOB", "clip.MTS",
+                            "song.m4a", "phone.3gp", "stream.ts", "voice.opus", "a.mka"}) {
+        NUVIO_EXPECT_TRUE(nuvio::torrent::is_playable_media_path(path));
+    }
+    for (const auto path : {"movie.srt", "poster.jpg", "readme.txt", "movie.nfo"}) {
+        NUVIO_EXPECT_TRUE(!nuvio::torrent::is_playable_media_path(path));
+    }
+}
+
+NUVIO_TEST("largest playable file picks a Blu-ray transport stream over a bigger image") {
+    const std::vector<TorrentFile> disc{
+        {"BDMV/STREAM/00000.m2ts", 4'000},
+        {"BDMV/STREAM/00001.m2ts", 9'000},
+        {"cover.jpg", 50'000},
+    };
+    const auto result = select_file(disc, std::nullopt, "");
+    NUVIO_EXPECT_EQ(result.index, std::optional<std::size_t>(1));
+    NUVIO_EXPECT_EQ(result.reason, SelectionReason::largest_playable_file);
+}
+
+NUVIO_TEST("only subtitles, artwork and checksums are auxiliary") {
+    for (const auto path : {"movie.srt", "Movie.EN.VTT", "poster.JPG", "readme.txt", "disc.sfv"}) {
+        NUVIO_EXPECT_TRUE(nuvio::torrent::is_auxiliary_file_path(path));
+    }
+    for (const auto path : {"BDMV/STREAM/00000.m2ts", "movie.mkv", "stream.unknownext", "noextension"}) {
+        NUVIO_EXPECT_TRUE(!nuvio::torrent::is_auxiliary_file_path(path));
+    }
+}
