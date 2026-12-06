@@ -36,9 +36,14 @@ OpenSSL, libtorrent, the JNI library and Kotlin wrapper in each, verifies each
 AAR, then compares the complete AAR SHA-256. It disables Gradle's build cache;
 only the Gradle distribution/dependency download cache is shared. No compiled
 native inputs are shared. Temporary source/build trees are removed even on
-failure. Two AARs and `build-results.json` remain in
-`docs/reports/ENG-1-artifacts/` (ignored by Git). Use `--output PATH` to choose
-another report directory and `--jobs N` to reduce parallelism. Compilation
+failure. Two AARs (`nuvio-engine-android-build1.aar`, `-build2.aar`) and
+`build-results.json` (Git commit, whether the tree was dirty, SHA-256 of both
+AARs and of every `.so`) remain in `build/reproducible-aar/` (ignored by Git).
+Use `--output PATH` to choose another report directory, `--work PATH` to place
+the ~15 GiB scratch trees on another disk, `--jobs N` to reduce parallelism
+(`--all-cpus` lifts the two-CPU reserve on dedicated machines), `--min-free-gib N`
+to change the disk stop and `--require-clean` to refuse a tree with uncommitted
+changes. The source copy is the working tree, so keep it clean for releases. Compilation
 defaults to logical CPUs minus two, with one Gradle worker and one native linker.
 The runner checks free disk every two seconds and stops below 20 GiB; allow
 at least 15 GiB of additional space above that reserve. Investigate a disk stop
@@ -50,7 +55,7 @@ before retrying.
 | Android CMake | 4.1.2 | sdkmanager repository checksum; Linux ZIP SHA-1 `c8c4f1c19b75c56f28b9dcf1af928d25cf1a1471` |
 | Boost | 1.86.0 | SHA-256 `1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b` |
 | libtorrent | v2.0.16, commit `0a49da5d07a961b8f3e423a3a2ca83517ad8b37d` | release tarball SHA-256 `8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b` |
-| OpenSSL | 3.5.9, latest 3.5 LTS as checked 2026-12-01 | SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a` |
+| OpenSSL | 3.5.10 (security release 2026-12-01), latest 3.5 LTS as checked 2026-12-07 | SHA-256 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` |
 | Perl Text::Template (build only) | 1.61 | SHA-256 `a295ea7d1ef241ae2640c1f7864b628f8e6f99ec14fb1da781b2f5f2168dcf09` |
 | Gradle | 8.13 | wrapper SHA-256 `20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78` |
 | AGP / Kotlin | 8.13.2 / 2.3.0 | pinned in platform/android/build.gradle.kts |
@@ -89,6 +94,19 @@ operands and normalize the NDK path; the original source archive is checksum
 verified before this patch is applied. The hash comparison proves two builds on the recorded
 host/toolchain; different JDK/compiler/SDK versions require re-verification.
 
-`.github/workflows/android-aar.yml` is a manually dispatched build/check recipe.
-It has read-only repository permissions and no release, Maven, upload or publish
-step. Creating the file does not run it; it has not been dispatched for ENG-1.
+## CI and releases
+
+- `.github/workflows/android-aar.yml` runs on pushes to `main`, pull requests,
+  `v*` tags and manual dispatch. Job `build` frees runner disk space
+  (`scripts/ci-prepare-android.sh`), installs the pinned SDK packages and runs
+  `scripts/build-android-aar.py` (two clean builds, SHA-256 must match); job
+  `host-tests` builds the host test suite against libtorrent 2.0.16 with the
+  Android patch and runs `ctest`. Permissions are read-only.
+- `.github/workflows/release.yml` runs on `v*` tags that point at a commit on
+  `main`. It repeats the two-build proof, then publishes a GitHub Release with
+  `nuvio-engine-android-<version>.aar` (version = tag without `v`),
+  `nuvio-engine-android-<version>.aar.sha256`, `build-results.json` and the license
+  texts embedded in the AAR (project GPL, third-party notices, libtorrent,
+  try_signal, OpenSSL, Boost). Consumers must verify the SHA-256 before use.
+- The engine version string inside the library stays the upstream `0.1.7`; the
+  release version in the tag and file name identifies the fork build.

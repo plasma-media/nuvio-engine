@@ -12,6 +12,8 @@
 
 namespace nuvio::torrent {
 
+struct LibtorrentTestHooks;
+
 struct ProtocolBackendConfig {
     nuvio_engine_upload_mode upload_mode;
     std::uint64_t upload_limit_bytes_per_second;
@@ -27,6 +29,8 @@ struct ProtocolBackendConfig {
     nuvio_engine_storage_mode storage_mode = NUVIO_ENGINE_STORAGE_DISK;
     std::uint64_t memory_storage_capacity_bytes = 0;
     bool enable_port_mapping = true;
+    // Tests only; see libtorrent_test_hooks.hpp.
+    std::shared_ptr<LibtorrentTestHooks> test_hooks{};
 };
 
 enum class TorrentInputType {

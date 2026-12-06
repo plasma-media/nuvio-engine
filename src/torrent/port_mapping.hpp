@@ -61,24 +61,46 @@ inline std::uint16_t persistent_listen_port(
 
 // Observed libtorrent automatic mappings. Deletion applies to every mapper with
 // this index (session_handle API); late successes during shutdown are deleted too.
+// UPnP acknowledges a deletion with a port-0 alert; NAT-PMP/PCP never reports a
+// successful deletion, so only acknowledging mappings can be waited for.
 class PortMappingLifecycle {
 public:
     explicit PortMappingLifecycle(std::function<void(int)> remove) : remove_(std::move(remove)) {}
-    void mapped(int handle, int external_port) {
-        if (external_port == 0) { handles_.erase(handle); return; }
-        if (stopping_) { remove_(handle); return; }
+    void mapped(int handle, int external_port, bool acknowledges_delete = true) {
+        if (external_port == 0) { forget(handle); return; }
+        if (acknowledges_delete) acknowledging_.insert(handle);
+        if (stopping_) { remove(handle); return; }
         handles_.insert(handle);
+        ever_mapped_ = true;
     }
+    // A mapper reported an error for this index: nothing is left to wait for.
+    void failed(int handle) { forget(handle); }
     void stop() {
         if (stopping_) return;
         stopping_ = true;
-        for (int handle : handles_) remove_(handle);
+        for (int handle : handles_) remove(handle);
         handles_.clear();
     }
+    [[nodiscard]] bool stopping() const { return stopping_; }
+    [[nodiscard]] bool ever_mapped() const { return ever_mapped_; }
+    // True when every delete we issued that can be acknowledged has been.
+    [[nodiscard]] bool settled() const { return awaiting_.empty(); }
 private:
+    void remove(int handle) {
+        if (acknowledging_.contains(handle)) awaiting_.insert(handle);
+        remove_(handle);
+    }
+    void forget(int handle) {
+        handles_.erase(handle);
+        awaiting_.erase(handle);
+        acknowledging_.erase(handle);
+    }
     std::function<void(int)> remove_;
     std::set<int> handles_;
+    std::set<int> acknowledging_;
+    std::set<int> awaiting_;
     bool stopping_ = false;
+    bool ever_mapped_ = false;
 };
 }
 #endif

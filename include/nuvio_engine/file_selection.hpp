@@ -39,6 +39,10 @@ struct FileSelection {
 
 [[nodiscard]] NUVIO_ENGINE_CPP_API bool is_playable_media_path(std::string_view path);
 
+// Subtitles, artwork and checksums: scheduled at background priority beside an
+// active stream. Everything else (even an unknown extension) counts as media.
+[[nodiscard]] NUVIO_ENGINE_CPP_API bool is_auxiliary_file_path(std::string_view path);
+
 }
 
 #endif

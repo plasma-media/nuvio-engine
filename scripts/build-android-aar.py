@@ -30,17 +30,30 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+MIN_FREE_GIB = 20
+
+
 def disk_guard(path):
-    if shutil.disk_usage(path).free < 20 * 1024**3:
-        raise RuntimeError(f"Less than 20 GiB free on {path}; stop and ask coordinator")
+    if shutil.disk_usage(path).free < MIN_FREE_GIB * 1024**3:
+        raise RuntimeError(f"Less than {MIN_FREE_GIB} GiB free on {path}; stop and investigate")
 
 
-def run(command, cwd, env):
-    disk_guard(ROOT)
+def git_state():
+    """Commit and tree state the artifacts were built from (copytree takes the working tree)."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+    try:
+        return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
+
+
+def run(command, cwd, env, guard_path=ROOT):
+    disk_guard(guard_path)
     process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
     try:
         while process.poll() is None:
-            disk_guard(ROOT)
+            disk_guard(guard_path)
             time.sleep(2)
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, command)
@@ -73,13 +86,27 @@ def canonical_zip(data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "docs/reports/ENG-1-artifacts")
+    parser.add_argument("--output", type=Path, default=ROOT / "build/reproducible-aar")
+    parser.add_argument("--work", type=Path, default=ROOT / ".deps/reproducible-android",
+                        help="Scratch directory for source copies and build trees (about 15 GiB)")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    parser.add_argument("--all-cpus", action="store_true",
+                        help="Allow --jobs up to the CPU count (dedicated CI runners)")
+    parser.add_argument("--min-free-gib", type=int, default=20,
+                        help="Stop when the scratch file system has less free space")
+    parser.add_argument("--require-clean", action="store_true",
+                        help="Refuse to build from a tree with uncommitted changes")
     parser.add_argument("--resume-first", action="store_true",
                         help="Verify retained first AAR and run only the second clean source build")
     args = parser.parse_args()
-    if not 1 <= args.jobs <= max(1, (os.cpu_count() or 2) - 2):
-        parser.error("--jobs must leave at least two CPUs available")
+    cpu_limit = (os.cpu_count() or 2) if args.all_cpus else max(1, (os.cpu_count() or 2) - 2)
+    if not 1 <= args.jobs <= cpu_limit:
+        parser.error("--jobs must leave at least two CPUs available (or use --all-cpus)")
+    global MIN_FREE_GIB
+    MIN_FREE_GIB = args.min_free_gib
+    source = git_state()
+    if args.require_clean and (source["dirty"] or source["commit"] is None):
+        parser.error("working tree is not a clean Git checkout")
     sdk = Path(os.environ.get("ANDROID_HOME", os.environ.get("ANDROID_SDK_ROOT", ""))).resolve()
     for tool in (sdk / f"ndk/{NDK}/source.properties", sdk / f"cmake/{CMAKE}/bin/cmake"):
         if not tool.is_file():
@@ -91,7 +118,7 @@ def main():
         parser.error("CMake version does not match pin")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
-    work = ROOT / ".deps/reproducible-android"
+    work = args.work.resolve()
     if work.exists():
         parser.error(f"Remove previous build workspace explicitly: {work}")
     env = os.environ.copy()
@@ -101,18 +128,20 @@ def main():
     env["PATH"] = str(sdk / f"cmake/{CMAKE}/bin") + os.pathsep + env["PATH"]
     results = []
     if args.resume_first:
-        aar = args.output / "nuvio-engine-android-eng1-run1.aar"
+        aar = args.output / "nuvio-engine-android-build1.aar"
         if not aar.is_file():
             parser.error("--resume-first requires the retained first AAR")
-        run([str(ROOT / "scripts/verify-android-aar.sh"), str(aar)], ROOT, env)
+        run([str(ROOT / "scripts/verify-android-aar.sh"), str(aar)], ROOT, env, work.parent)
         results.append(artifact_result(aar))
     work.mkdir(parents=True)
+    work_guard = work
     try:
         downloads = work / "downloads"
         downloads.mkdir()
         for name, (url, expected) in INPUTS.items():
             archive = downloads / name
-            run(["curl", "--fail", "--location", "--retry", "3", "--output", str(archive), url], ROOT, env)
+            run(["curl", "--fail", "--location", "--retry", "3", "--output", str(archive), url],
+                ROOT, env, work_guard)
             if digest(archive) != expected:
                 raise RuntimeError(f"Source checksum mismatch: {name}")
         for number in ((2,) if args.resume_first else (1, 2)):
@@ -128,20 +157,28 @@ def main():
                     archive.extractall(deps, filter="data")
             env["NUVIO_ANDROID_DEPS_ROOT"] = str(deps)
             run(["./gradlew", "--no-daemon", "--no-build-cache", "--max-workers=1",
-                 ":engine:compileReleaseKotlin", ":engine:assembleRelease"], tree / "platform/android", env)
+                 ":engine:compileReleaseKotlin", ":engine:assembleRelease"],
+                tree / "platform/android", env, work_guard)
             original = tree / "platform/android/engine/build/outputs/aar/engine-release.aar"
-            aar = args.output / f"nuvio-engine-android-eng1-run{number}.aar"
+            aar = args.output / f"nuvio-engine-android-build{number}.aar"
             aar.write_bytes(canonical_zip(original.read_bytes()))
-            run([str(tree / "scripts/verify-android-aar.sh"), str(aar)], tree, env)
+            run([str(tree / "scripts/verify-android-aar.sh"), str(aar)], tree, env, work_guard)
             results.append(artifact_result(aar))
-            (args.output / "build-results.json").write_text(json.dumps(results, indent=2) + "\n")
+            write_results(args.output, source, results)
             shutil.rmtree(tree)
+        write_results(args.output, source, results)
         if results[0]["sha256"] != results[1]["sha256"]:
             raise RuntimeError("AAR builds differ; inspect retained artifacts")
-        print(json.dumps(results, indent=2))
+        print(json.dumps({"source": source, "builds": results}, indent=2))
     finally:
         # Even on failure remove expensive intermediate source/build trees.
         shutil.rmtree(work)
+
+
+def write_results(output, source, results):
+    identical = len(results) == 2 and results[0]["sha256"] == results[1]["sha256"]
+    (output / "build-results.json").write_text(json.dumps(
+        {"source": source, "identical": identical, "builds": results}, indent=2) + "\n")
 
 
 def artifact_result(aar):

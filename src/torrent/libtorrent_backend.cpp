@@ -1,6 +1,7 @@
 #include "torrent/protocol_backend.hpp"
 #include "torrent/network_settings.hpp"
 #include "torrent/libtorrent_stream_bridge.hpp"
+#include "torrent/libtorrent_test_hooks.hpp"
 #include "cache/disk_cache_manager.hpp"
 #include "storage/atomic_file.hpp"
 #include "storage/memory_piece_store.hpp"
@@ -54,6 +55,10 @@ constexpr int piece_request_timeout_seconds = 4;
 constexpr int request_queue_seconds = 1;
 constexpr int maximum_outstanding_requests_per_peer = 64;
 constexpr int idle_session_tick_milliseconds = 500;
+// Shutdown waits at least this long after turning the mappers off so datagrams
+// to the router and queued late successes are flushed, at most the budget.
+constexpr auto port_mapping_settle_time = std::chrono::milliseconds(200);
+constexpr auto port_mapping_shutdown_budget = std::chrono::seconds(2);
 constexpr int streaming_session_tick_milliseconds = 100;
 
 struct TorrentProfileSettings {
@@ -162,6 +167,14 @@ lt::settings_pack make_settings(const ProtocolBackendConfig& config) {
     }
     if (config.upload_mode == NUVIO_ENGINE_UPLOAD_DISABLED) {
         settings.set_int(lt::settings_pack::unchoke_slots_limit, 0);
+    }
+    if (config.test_hooks) {
+        // Tests drive router behaviour through injected alerts and must never
+        // create a real mapping on the developer's or CI network.
+        settings.set_bool(lt::settings_pack::enable_upnp, false);
+        settings.set_bool(lt::settings_pack::enable_natpmp, false);
+        settings.set_bool(lt::settings_pack::enable_dht, false);
+        settings.set_bool(lt::settings_pack::enable_lsd, false);
     }
     return settings;
 }
@@ -549,6 +562,10 @@ public:
     }
 
     void stop_port_mapping() {
+        if (!port_mapping_enabled_) {
+            // No mapper ever ran; there is no router state to remove or wait for.
+            return;
+        }
         // Drain queued successes before issuing explicit deletes. Turning both
         // services off also closes mappings still pending discovery/creation.
         static_cast<void>(pop_events());
@@ -559,10 +576,20 @@ public:
         session_.apply_settings(std::move(settings));
         // Keep the session/network thread alive for bounded best-effort router
         // replies, including late mappings; an offline router cannot hang close.
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        // Leave early once the short settle window passed and every deletion a
+        // router can acknowledge was acknowledged (NAT-PMP never acknowledges).
+        const auto started = std::chrono::steady_clock::now();
+        const auto settle_until = started + port_mapping_settle_time;
+        const auto deadline = started + port_mapping_shutdown_budget;
         while (std::chrono::steady_clock::now() < deadline) {
+            if (test_hooks_ && test_hooks_->during_port_mapping_shutdown) {
+                test_hooks_->during_port_mapping_shutdown();
+            }
             session_.wait_for_alert(std::chrono::milliseconds(50));
             static_cast<void>(pop_events());
+            if (std::chrono::steady_clock::now() >= settle_until && port_mappings_.settled()) {
+                break;
+            }
         }
     }
 
@@ -625,11 +652,23 @@ public:
         }
         std::vector<lt::alert*> alerts;
         session_.pop_alerts(&alerts);
+        const auto injected = take_injected_alerts();
+        for (const auto& alert : injected) {
+            alerts.push_back(alert.get());
+        }
         std::vector<BackendEvent> events;
         events.swap(queued_events_);
         for (const auto* alert : alerts) {
             if (const auto* mapping = lt::alert_cast<lt::portmap_alert>(alert)) {
-                port_mappings_.mapped(static_cast<int>(mapping->mapping), mapping->external_port);
+                port_mappings_.mapped(
+                    static_cast<int>(mapping->mapping),
+                    mapping->external_port,
+                    mapping->map_transport == lt::portmap_transport::upnp
+                );
+            } else if (const auto* mapping_error = lt::alert_cast<lt::portmap_error_alert>(alert)) {
+                port_mappings_.failed(static_cast<int>(mapping_error->mapping));
+            } else if (const auto* listen_failed = lt::alert_cast<lt::listen_failed_alert>(alert)) {
+                handle_listen_failed(*listen_failed, events);
             } else if (const auto* added = lt::alert_cast<lt::add_torrent_alert>(alert)) {
                 handle_added(*added, events);
             } else if (const auto* block = lt::alert_cast<lt::block_finished_alert>(alert)) {
@@ -689,6 +728,15 @@ public:
         request_telemetry_update();
         update_session_tick();
         return events;
+    }
+
+    std::vector<std::unique_ptr<lt::alert>> take_injected_alerts() {
+        std::vector<std::unique_ptr<lt::alert>> taken;
+        if (test_hooks_) {
+            const std::lock_guard lock(test_hooks_->mutex);
+            taken.swap(test_hooks_->injected_alerts);
+        }
+        return taken;
     }
 
     BackendStats statistics() override {
@@ -897,6 +945,8 @@ private:
               bootstrap.memory_store ? 0 : config.disk_cache_capacity_bytes
           ),
           memory_store_(bootstrap.memory_store),
+          port_mapping_enabled_(config.enable_port_mapping),
+          test_hooks_(config.test_hooks),
           port_session_(std::move(bootstrap.port_session)),
           session_(std::move(bootstrap.params)) {
         if (!bootstrap.diagnostic.empty()) {
@@ -1800,6 +1850,28 @@ private:
         request_resume_save(alert.handle, lt::torrent_handle::save_info_dict);
     }
 
+    // The persistent BitTorrent port is never replaced by another one, so a port
+    // another process holds leaves incoming connections broken. Surface it as an
+    // engine diagnostic (one event per port and socket type, not per interface).
+    void handle_listen_failed(
+        const lt::listen_failed_alert& alert,
+        std::vector<BackendEvent>& events
+    ) {
+        const auto key = std::to_string(alert.port) + '/' +
+            std::to_string(static_cast<int>(alert.socket_type));
+        if (!reported_listen_failures_.insert(key).second) {
+            return;
+        }
+        events.push_back({
+            BackendEventType::torrent_error,
+            0,
+            {},
+            "BitTorrent listen port " + std::to_string(alert.port) + " is unavailable: " +
+                alert.message(),
+            {},
+        });
+    }
+
     void handle_error(const lt::torrent_error_alert& alert, std::vector<BackendEvent>& events) {
         auto* context = alert.handle.userdata().get<RequestContext>();
         events.push_back({
@@ -1967,11 +2039,18 @@ private:
     std::chrono::steady_clock::time_point next_disk_cache_measurement_{};
     std::string last_disk_cache_error_;
     bool shutting_down_ = false;
+    bool port_mapping_enabled_ = true;
+    std::unordered_set<std::string> reported_listen_failures_;
+    std::shared_ptr<LibtorrentTestHooks> test_hooks_;
     bool dht_ready_ = false;
     bool fast_session_tick_ = false;
     std::unique_ptr<PortSessionLease> port_session_;
     lt::session session_;
     PortMappingLifecycle port_mappings_{[this](int handle) {
+        if (test_hooks_) {
+            const std::lock_guard lock(test_hooks_->mutex);
+            test_hooks_->deleted_port_mappings.push_back(handle);
+        }
         session_.delete_port_mapping(lt::port_mapping_t{handle});
     }};
     std::unique_ptr<LibtorrentStreamBridge> stream_bridge_;

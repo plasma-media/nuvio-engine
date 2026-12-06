@@ -1,0 +1,81 @@
+name: Release Android AAR
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Resolve version from the tag
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]]; then
+            echo "tag '$GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH[-suffix]" >&2
+            exit 1
+          fi
+          # Only commits that went through main are released.
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tagged commit is not on main" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare runner (disk, pinned Android SDK packages)
+        run: scripts/ci-prepare-android.sh
+      - name: Build twice and compare AAR SHA-256
+        run: |
+          java -version
+          python3 scripts/build-android-aar.py --require-clean --all-cpus --jobs "$(nproc)" \
+            --min-free-gib 4 --output "$RUNNER_TEMP/aar" --work "$RUNNER_TEMP/work"
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          aar="nuvio-engine-android-$VERSION.aar"
+          cp "$RUNNER_TEMP/aar/nuvio-engine-android-build1.aar" "$out/$aar"
+          (cd "$out" && sha256sum "$aar" > "$aar.sha256")
+          cp "$RUNNER_TEMP/aar/build-results.json" "$out/build-results.json"
+          # License texts exactly as embedded in the AAR (classes.jar/META-INF).
+          work=$(mktemp -d)
+          unzip -q "$out/$aar" classes.jar -d "$work"
+          for entry in NUVIO_ENGINE_LICENSE.txt NUVIO_ENGINE_THIRD_PARTY_NOTICES.md \
+              LIBTORRENT_LICENSE.txt TRY_SIGNAL_LICENSE.txt OPENSSL_LICENSE.txt BOOST_LICENSE_1_0.txt; do
+            unzip -p "$work/classes.jar" "META-INF/$entry" > "$out/$entry"
+          done
+          cat "$out/$aar.sha256"
+          ls -l "$out"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          aar="nuvio-engine-android-$VERSION.aar"
+          sha=$(cut -d' ' -f1 "$out/$aar.sha256")
+          {
+            echo "Nuvio Engine for Android $VERSION (fork build, libtorrent 2.0.16, OpenSSL 3.5.10, Boost 1.86.0)."
+            echo
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- \`$aar\` SHA-256: \`$sha\`"
+            echo "- Two clean builds in CI produced the same SHA-256 (\`build-results.json\`)."
+            echo "- Verify: \`sha256sum -c $aar.sha256\`"
+            echo "- Licenses and notices of the bundled components are attached; they are the files embedded in the AAR."
+            echo "- Engine API version string stays \`0.1.7\` (upstream base); the release version is this tag."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Nuvio Engine Android $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" "$out"/*

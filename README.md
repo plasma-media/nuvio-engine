@@ -44,11 +44,16 @@ With port 0, the application wrapper selects a port once, stores it at
 starts. The native C backend provides the same persistence for direct C callers.
 Keep the data directory across restarts. An explicit nonzero port replaces the
 saved choice. Invalid saved state fails initialization instead of silently
-selecting another port; occupied ports never fall back to a random port.
+selecting another port; occupied ports never fall back to a random port. When
+the port is held by another process the engine emits a `torrent_error` event with an
+empty torrent id ("BitTorrent listen port N is unavailable: ..."); outbound
+downloads keep working but incoming peers cannot connect until the port is free.
 
 Close/destroy the previous engine before creating one with a different port or
 mapping setting. Destruction explicitly deletes observed libtorrent mappings,
-disables both mapper services (including pending mappings), and allows two seconds
-for router replies before continuing shutdown. Unreachable routers cannot block
-this cleanup indefinitely; router acknowledgement is best effort. Live port
+disables both mapper services (including pending mappings), and waits for router
+replies: nothing when port mapping is disabled, otherwise at least 0.2 s, and until
+every UPnP deletion was acknowledged, at most two seconds (NAT-PMP never
+acknowledges). Unreachable routers cannot block this cleanup indefinitely; router
+acknowledgement is best effort. Live port
 reconfiguration and concurrent engines sharing a data directory are unsupported.

@@ -418,7 +418,7 @@ struct LibtorrentStreamBridge::Impl {
             )),
             std::make_shared<StreamActivity>(std::chrono::steady_clock::now()),
         };
-        route.media = is_playable_media_path(file.path);
+        route.media = !is_auxiliary_file_path(file.path);
         route.target = "/stream/" + route.stream_id;
         {
             std::lock_guard lock(routes_mutex);
