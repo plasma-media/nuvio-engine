@@ -10,6 +10,19 @@ add_compile_options(
     "-fdebug-prefix-map=${NUVIO_ENGINE_ROOT}=/usr/src/nuvio-engine"
     "-fdebug-compilation-dir=/usr/src/nuvio-engine/build"
 )
+# The NDK sysroot headers appear in debug info (and so in the unstripped link
+# output the GNU build-id is computed from). Its location differs per machine.
+foreach(nuvio_ndk_path IN ITEMS "${ANDROID_NDK}" "${CMAKE_ANDROID_NDK}")
+    if(nuvio_ndk_path)
+        get_filename_component(nuvio_ndk_real "${nuvio_ndk_path}" REALPATH)
+        foreach(nuvio_ndk_root IN ITEMS "${nuvio_ndk_path}" "${nuvio_ndk_real}")
+            add_compile_options(
+                "-ffile-prefix-map=${nuvio_ndk_root}=/opt/android-ndk"
+                "-fdebug-prefix-map=${nuvio_ndk_root}=/opt/android-ndk"
+            )
+        endforeach()
+    endif()
+endforeach()
 
 set(NUVIO_ENGINE_BUILD_SHARED ON CACHE BOOL "" FORCE)
 set(NUVIO_ENGINE_ENABLE_LIBTORRENT ON CACHE BOOL "" FORCE)
