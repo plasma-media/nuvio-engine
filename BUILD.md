@@ -86,7 +86,8 @@ source at the corresponding commit and these build instructions.
 Reproducibility uses `SOURCE_DATE_EPOCH=1795478400`, UTC, C locale and compiler
 `-ffile-prefix-map` / `-fdebug-prefix-map` and a fixed debug compilation directory
 (to exclude AGP build-directory hashes) for the independently located source
-trees. Gradle archive ordering and timestamps are normalized; the final AAR and
+trees. The NDK location is mapped too: it only reaches debug info, but the GNU
+build-id is hashed from the unstripped link output. Gradle archive ordering and timestamps are normalized; the final AAR and
 nested JARs use sorted ZIP entries, fixed timestamps/permissions and stored
 compression to avoid host zlib differences. Native libraries are never rewritten
 by ZIP normalization. OpenSSL compiler buildinfo is patched to remove prefix-map
