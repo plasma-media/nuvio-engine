@@ -4,8 +4,8 @@ Kotlin and Java both target JVM 17, including when Gradle runs on JDK 21.
 
 Build on Linux x86_64 with Python >=3.12, JDK 21, curl, Git, Perl, GNU make,
 tar and the Android SDK. Tested JDK details and measured artifacts are recorded
-in `docs/reports/ENG-1.md`. The AAR retains upstream version 0.1.7; the local
-artifact name identifies the fork build. Do not substitute the upstream binary.
+in `docs/reports/ENG-1.md`. Local builds default to upstream version 0.1.7.
+Set `NUVIO_ENGINE_VERSION` to reproduce a tagged fork release. Do not substitute the upstream binary.
 
 ```sh
 export ANDROID_HOME="$HOME/Android/Sdk"
@@ -103,11 +103,11 @@ host/toolchain; different JDK/compiler/SDK versions require re-verification.
   `scripts/build-android-aar.py` (two clean builds, SHA-256 must match); job
   `host-tests` builds the host test suite against libtorrent 2.0.16 with the
   Android patch and runs `ctest`. Permissions are read-only.
-- `.github/workflows/release.yml` runs on `v*` tags that point at a commit on
+- `.github/workflows/release.yml` runs on `v*-plasma.*` tags that point at a commit on
   `main`. It repeats the two-build proof, then publishes a GitHub Release with
   `nuvio-engine-android-<version>.aar` (version = tag without `v`),
   `nuvio-engine-android-<version>.aar.sha256`, `build-results.json` and the license
   texts embedded in the AAR (project GPL, third-party notices, libtorrent,
   try_signal, OpenSSL, Boost). Consumers must verify the SHA-256 before use.
-- The engine version string inside the library stays the upstream `0.1.7`; the
-  release version in the tag and file name identifies the fork build.
+- `NuvioEngine.version` in the released AAR returns the full tag version without
+  the leading `v` (for example, `0.1.8-plasma.1`).
