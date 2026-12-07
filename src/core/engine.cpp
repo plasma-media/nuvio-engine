@@ -160,12 +160,16 @@ std::optional<std::string> normalize_stream_id(const char* const stream_id) {
 
 }
 
+#ifndef NUVIO_ENGINE_VERSION_STRING
+#define NUVIO_ENGINE_VERSION_STRING "0.1.7"
+#endif
+
 std::uint32_t nuvio_engine_api_version() {
     return NUVIO_ENGINE_API_VERSION;
 }
 
 const char* nuvio_engine_version_string() {
-    return "0.1.7";
+    return NUVIO_ENGINE_VERSION_STRING;
 }
 
 const char* nuvio_engine_protocol_backend_version() {

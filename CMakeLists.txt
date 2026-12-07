@@ -30,6 +30,9 @@ endif()
 add_library(nuvio_engine ${NUVIO_ENGINE_LIBRARY_TYPE})
 add_library(Nuvio::Engine ALIAS nuvio_engine)
 
+set(NUVIO_ENGINE_VERSION_STRING "${PROJECT_VERSION}" CACHE STRING "Version returned by the engine API")
+target_compile_definitions(nuvio_engine PRIVATE NUVIO_ENGINE_VERSION_STRING="${NUVIO_ENGINE_VERSION_STRING}")
+
 target_sources(
     nuvio_engine
     PRIVATE

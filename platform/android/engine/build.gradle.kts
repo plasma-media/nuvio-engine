@@ -66,7 +66,8 @@ val prepareAndroidLicenseResources = tasks.register<Sync>("prepareAndroidLicense
 }
 
 group = "com.nuvio"
-version = "0.1.7"
+val engineVersion = providers.environmentVariable("NUVIO_ENGINE_VERSION").orElse("0.1.7").get()
+version = engineVersion
 
 kotlin {
     compilerOptions {
@@ -95,6 +96,7 @@ extensions.configure<LibraryExtension> {
                     "-DNUVIO_ENGINE_ENABLE_LIBTORRENT=ON",
                     "-DNUVIO_ENGINE_BUILD_SHARED=ON",
                     "-DNUVIO_ENGINE_BUILD_TESTS=OFF",
+                    "-DNUVIO_ENGINE_VERSION_STRING=$engineVersion",
                     "-DCMAKE_JOB_POOLS=compile=${System.getenv("NUVIO_BUILD_JOBS") ?: "2"};link=1",
                     "-DCMAKE_JOB_POOL_COMPILE=compile",
                     "-DCMAKE_JOB_POOL_LINK=link",

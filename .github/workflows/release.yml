@@ -1,7 +1,7 @@
 name: Release Android AAR
 on:
   push:
-    tags: ['v*']
+    tags: ['v*-plasma.*']
 permissions:
   contents: write
 concurrency:
@@ -19,8 +19,8 @@ jobs:
         run: |
           set -euo pipefail
           version=${GITHUB_REF_NAME#v}
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]]; then
-            echo "tag '$GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH[-suffix]" >&2
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-plasma\.[0-9]+$ ]]; then
+            echo "tag '$GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH-plasma.N" >&2
             exit 1
           fi
           # Only commits that went through main are released.
@@ -37,6 +37,8 @@ jobs:
       - name: Prepare runner (disk, pinned Android SDK packages)
         run: scripts/ci-prepare-android.sh
       - name: Build twice and compare AAR SHA-256
+        env:
+          NUVIO_ENGINE_VERSION: ${{ env.VERSION }}
         run: |
           java -version
           python3 scripts/build-android-aar.py --require-clean --all-cpus --jobs "$(nproc)" \
@@ -75,7 +77,6 @@ jobs:
             echo "- Two clean builds in CI produced the same SHA-256 (\`build-results.json\`)."
             echo "- Verify: \`sha256sum -c $aar.sha256\`"
             echo "- Licenses and notices of the bundled components are attached; they are the files embedded in the AAR."
-            echo "- Engine API version string stays \`0.1.7\` (upstream base); the release version is this tag."
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Nuvio Engine Android $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" "$out"/*
