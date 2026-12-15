@@ -49,6 +49,17 @@ enum nuvio_engine_storage_mode_value {
     NUVIO_ENGINE_STORAGE_MEMORY = 1
 };
 
+typedef uint32_t nuvio_engine_torrent_state;
+enum nuvio_engine_torrent_state_value {
+    NUVIO_ENGINE_TORRENT_STATE_UNKNOWN = 0,
+    NUVIO_ENGINE_TORRENT_STATE_CHECKING_FILES = 1,
+    NUVIO_ENGINE_TORRENT_STATE_DOWNLOADING_METADATA = 2,
+    NUVIO_ENGINE_TORRENT_STATE_DOWNLOADING = 3,
+    NUVIO_ENGINE_TORRENT_STATE_FINISHED = 4,
+    NUVIO_ENGINE_TORRENT_STATE_SEEDING = 5,
+    NUVIO_ENGINE_TORRENT_STATE_CHECKING_RESUME_DATA = 6
+};
+
 typedef struct nuvio_engine_config {
     uint32_t struct_size;
     const char* data_directory;
@@ -210,6 +221,21 @@ typedef struct nuvio_engine_stream_stats {
     uint64_t schedule_revision;
 } nuvio_engine_stream_stats;
 
+typedef struct nuvio_engine_torrent_stats {
+    uint32_t struct_size;
+    nuvio_engine_torrent_state state;
+    uint32_t connected_peers;
+    uint32_t connected_seeds;
+    uint32_t known_peers;
+    uint32_t connect_candidates;
+    uint64_t download_rate_bytes_per_second;
+    uint64_t upload_rate_bytes_per_second;
+    uint64_t total_payload_download_bytes;
+    uint64_t total_payload_upload_bytes;
+    uint8_t has_metadata;
+    uint8_t reserved_0[7];
+} nuvio_engine_torrent_stats;
+
 NUVIO_ENGINE_API uint32_t nuvio_engine_api_version(void);
 NUVIO_ENGINE_API const char* nuvio_engine_version_string(void);
 NUVIO_ENGINE_API const char* nuvio_engine_protocol_backend_version(void);
@@ -240,6 +266,10 @@ NUVIO_ENGINE_API void nuvio_engine_stats_init_sized(
 );
 NUVIO_ENGINE_API void nuvio_engine_stream_stats_init_sized(
     nuvio_engine_stream_stats* stats,
+    uint32_t struct_size
+);
+NUVIO_ENGINE_API void nuvio_engine_torrent_stats_init_sized(
+    nuvio_engine_torrent_stats* stats,
     uint32_t struct_size
 );
 NUVIO_ENGINE_API nuvio_engine_status nuvio_engine_create(
@@ -291,6 +321,11 @@ NUVIO_ENGINE_API nuvio_engine_status nuvio_engine_get_stream_stats(
     const char* stream_id,
     nuvio_engine_stream_stats* stats
 );
+NUVIO_ENGINE_API nuvio_engine_status nuvio_engine_get_torrent_stats(
+    nuvio_engine* engine,
+    const char* info_hash,
+    nuvio_engine_torrent_stats* stats
+);
 NUVIO_ENGINE_API nuvio_engine_status nuvio_engine_reclaim_disk_cache(
     nuvio_engine* engine,
     uint64_t target_bytes,
@@ -311,6 +346,8 @@ NUVIO_ENGINE_API nuvio_engine_status nuvio_engine_reclaim_disk_cache(
     nuvio_engine_stats_init_sized((value), (uint32_t)sizeof(*(value)))
 #define nuvio_engine_stream_stats_init(value) \
     nuvio_engine_stream_stats_init_sized((value), (uint32_t)sizeof(*(value)))
+#define nuvio_engine_torrent_stats_init(value) \
+    nuvio_engine_torrent_stats_init_sized((value), (uint32_t)sizeof(*(value)))
 
 #ifdef __cplusplus
 }

@@ -64,6 +64,24 @@ int main(void) {
         }
     }
     {
+        nuvio_engine_torrent_stats stats;
+        nuvio_engine_torrent_stats_init(&stats);
+        if (stats.struct_size != sizeof(nuvio_engine_torrent_stats)) {
+            return 15;
+        }
+        if (nuvio_engine_get_torrent_stats(engine, "invalid", &stats) !=
+            NUVIO_ENGINE_STATUS_INVALID_ARGUMENT) {
+            return 16;
+        }
+        if (nuvio_engine_get_torrent_stats(
+                engine,
+                "0123456789abcdef0123456789abcdef01234567",
+                &stats
+            ) != NUVIO_ENGINE_STATUS_NOT_FOUND) {
+            return 17;
+        }
+    }
+    {
         uint64_t request_id = 99;
         if (nuvio_engine_stop_stream(engine, "invalid", &request_id) !=
             NUVIO_ENGINE_STATUS_INVALID_ARGUMENT) {

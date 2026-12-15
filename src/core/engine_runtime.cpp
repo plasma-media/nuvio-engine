@@ -214,6 +214,19 @@ nuvio_engine_status EngineRuntime::get_stream_stats(
     return NUVIO_ENGINE_STATUS_OK;
 }
 
+nuvio_engine_status EngineRuntime::get_torrent_stats(
+    const std::string& torrent_id,
+    nuvio_engine_torrent_stats& stats
+) {
+    std::lock_guard lock(stats_mutex_);
+    const auto found = torrent_stats_.find(torrent_id);
+    if (found == torrent_stats_.end()) {
+        return NUVIO_ENGINE_STATUS_NOT_FOUND;
+    }
+    stats = found->second;
+    return NUVIO_ENGINE_STATUS_OK;
+}
+
 nuvio_engine_status EngineRuntime::reclaim_disk_cache(
     const std::uint64_t target_bytes,
     std::uint64_t& request_id
@@ -407,6 +420,22 @@ void EngineRuntime::refresh_stats() {
         snapshot.secondary_demand_end = stream.secondary_demand_end;
         snapshot.schedule_revision = stream.schedule_revision;
         stream_stats_.insert_or_assign(stream.stream_id, snapshot);
+    }
+    torrent_stats_.clear();
+    for (const auto& torrent : backend_stats.torrents) {
+        nuvio_engine_torrent_stats snapshot{};
+        snapshot.struct_size = sizeof(nuvio_engine_torrent_stats);
+        snapshot.state = torrent.state;
+        snapshot.connected_peers = torrent.connected_peers;
+        snapshot.connected_seeds = torrent.connected_seeds;
+        snapshot.known_peers = torrent.known_peers;
+        snapshot.connect_candidates = torrent.connect_candidates;
+        snapshot.download_rate_bytes_per_second = torrent.download_rate_bytes_per_second;
+        snapshot.upload_rate_bytes_per_second = torrent.upload_rate_bytes_per_second;
+        snapshot.total_payload_download_bytes = torrent.total_payload_download_bytes;
+        snapshot.total_payload_upload_bytes = torrent.total_payload_upload_bytes;
+        snapshot.has_metadata = torrent.has_metadata ? 1 : 0;
+        torrent_stats_.insert_or_assign(torrent.torrent_id, snapshot);
     }
 }
 

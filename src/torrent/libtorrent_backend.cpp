@@ -762,8 +762,21 @@ public:
         std::uint64_t tracker_reply_events = 0;
         std::uint64_t tracker_error_events = 0;
         std::uint64_t dht_reply_events = 0;
+        result.torrents.reserve(telemetry_.size());
         for (const auto& [id, telemetry] : telemetry_) {
-            static_cast<void>(id);
+            result.torrents.push_back({
+                id,
+                telemetry.state,
+                telemetry.connected_peers,
+                telemetry.connected_seeds,
+                telemetry.known_peers,
+                telemetry.connect_candidates,
+                telemetry.download_rate,
+                telemetry.upload_rate,
+                telemetry.total_download,
+                telemetry.total_upload,
+                telemetry.has_metadata,
+            });
             peers = std::min(
                 peers + static_cast<std::uint64_t>(telemetry.connected_peers),
                 static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())
@@ -889,6 +902,8 @@ private:
     };
 
     struct TorrentTelemetry {
+        nuvio_engine_torrent_state state = NUVIO_ENGINE_TORRENT_STATE_UNKNOWN;
+        bool has_metadata = false;
         std::uint32_t connected_peers = 0;
         std::uint32_t connected_seeds = 0;
         std::uint32_t known_peers = 0;
@@ -1501,6 +1516,27 @@ private:
         }
     }
 
+    static nuvio_engine_torrent_state map_torrent_state(
+        const lt::torrent_status::state_t state
+    ) {
+        switch (state) {
+        case lt::torrent_status::checking_files:
+            return NUVIO_ENGINE_TORRENT_STATE_CHECKING_FILES;
+        case lt::torrent_status::downloading_metadata:
+            return NUVIO_ENGINE_TORRENT_STATE_DOWNLOADING_METADATA;
+        case lt::torrent_status::downloading:
+            return NUVIO_ENGINE_TORRENT_STATE_DOWNLOADING;
+        case lt::torrent_status::finished:
+            return NUVIO_ENGINE_TORRENT_STATE_FINISHED;
+        case lt::torrent_status::seeding:
+            return NUVIO_ENGINE_TORRENT_STATE_SEEDING;
+        case lt::torrent_status::checking_resume_data:
+            return NUVIO_ENGINE_TORRENT_STATE_CHECKING_RESUME_DATA;
+        default:
+            return NUVIO_ENGINE_TORRENT_STATE_UNKNOWN;
+        }
+    }
+
     void handle_state_update(const lt::state_update_alert& alert) {
         for (const auto& status : alert.status) {
             const auto id = torrent_id(status.info_hashes);
@@ -1508,6 +1544,8 @@ private:
                 continue;
             }
             auto& telemetry = telemetry_[id];
+            telemetry.state = map_torrent_state(status.state);
+            telemetry.has_metadata = status.has_metadata;
             telemetry.connected_peers = bounded_count(nonnegative(status.num_peers));
             telemetry.connected_seeds = bounded_count(nonnegative(status.num_seeds));
             telemetry.known_peers = bounded_count(nonnegative(status.list_peers));
@@ -1796,7 +1834,10 @@ private:
         }
         const auto id = torrent_id(alert.handle);
         handles_.insert_or_assign(id, alert.handle);
-        telemetry_.try_emplace(id);
+        const auto status = alert.handle.status(lt::status_flags_t{});
+        auto& telemetry = telemetry_[id];
+        telemetry.state = map_torrent_state(status.state);
+        telemetry.has_metadata = status.has_metadata;
         if (dht_ready_) {
             alert.handle.force_dht_announce();
         }
@@ -1819,7 +1860,7 @@ private:
             }
         }
         events.push_back({BackendEventType::torrent_added, request_id, id, {}, {}});
-        if (alert.handle.status().has_metadata && context != nullptr && !context->metadata_emitted) {
+        if (status.has_metadata && context != nullptr && !context->metadata_emitted) {
             context->metadata_emitted = true;
             events.push_back(metadata_event(
                 alert.handle,
@@ -1839,6 +1880,13 @@ private:
         const lt::metadata_received_alert& alert,
         std::vector<BackendEvent>& events
     ) {
+        const auto id = torrent_id(alert.handle);
+        if (const auto found = telemetry_.find(id); found != telemetry_.end()) {
+            found->second.has_metadata = true;
+            found->second.state = map_torrent_state(
+                alert.handle.status(lt::status_flags_t{}).state
+            );
+        }
         auto* context = alert.handle.userdata().get<RequestContext>();
         if (context != nullptr && context->metadata_emitted) {
             return;

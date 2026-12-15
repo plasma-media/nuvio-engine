@@ -57,3 +57,22 @@ every UPnP deletion was acknowledged, at most two seconds (NAT-PMP never
 acknowledges). Unreachable routers cannot block this cleanup indefinitely; router
 acknowledgement is best effort. Live port
 reconfiguration and concurrent engines sharing a data directory are unsupported.
+
+### Per-torrent statistics
+
+- **C API**: `nuvio_engine_get_torrent_stats(nuvio_engine* engine, const char* info_hash, nuvio_engine_torrent_stats* stats)`
+  (initialize `stats` with `nuvio_engine_torrent_stats_init(&stats)`).
+  Returns per-torrent telemetry sourced from the same periodic backend snapshot as
+  `nuvio_engine_get_stats`, including `state` (`nuvio_engine_torrent_state`),
+  `connected_peers`, `connected_seeds`, `known_peers`, `connect_candidates`,
+  `download_rate_bytes_per_second`, `upload_rate_bytes_per_second`,
+  `total_payload_download_bytes`, `total_payload_upload_bytes`, and `has_metadata`.
+  Works as soon as the torrent is added (including during metadata fetch, before any
+  stream is prepared). Accepts a 40- or 64-character hex info hash (case-insensitive)
+  and returns `NUVIO_ENGINE_STATUS_NOT_FOUND` for unknown or removed torrents.
+- **Android Kotlin API**: `suspend fun NuvioEngine.torrentStats(infoHash: String): NuvioTorrentStats`,
+  returning `NuvioTorrentStats` (`connectedPeers`, `connectedSeeds`, `knownPeers`,
+  `connectCandidates`, `downloadRateBytesPerSecond`, `uploadRateBytesPerSecond`,
+  `totalPayloadDownloadBytes`, `totalPayloadUploadBytes`, `hasMetadata`, `state: NuvioTorrentState`).
+  Throws `NuvioEngineException` with status `8` (`NUVIO_ENGINE_STATUS_NOT_FOUND`) when
+  the torrent is not loaded.

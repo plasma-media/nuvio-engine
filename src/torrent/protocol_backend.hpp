@@ -145,6 +145,20 @@ struct BackendStats {
         std::uint64_t schedule_revision = 0;
     };
     std::vector<Stream> streams{};
+    struct Torrent {
+        std::string torrent_id;
+        nuvio_engine_torrent_state state = NUVIO_ENGINE_TORRENT_STATE_UNKNOWN;
+        std::uint32_t connected_peers = 0;
+        std::uint32_t connected_seeds = 0;
+        std::uint32_t known_peers = 0;
+        std::uint32_t connect_candidates = 0;
+        std::uint64_t download_rate_bytes_per_second = 0;
+        std::uint64_t upload_rate_bytes_per_second = 0;
+        std::uint64_t total_payload_download_bytes = 0;
+        std::uint64_t total_payload_upload_bytes = 0;
+        bool has_metadata = false;
+    };
+    std::vector<Torrent> torrents{};
 };
 
 class ProtocolBackend {

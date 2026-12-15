@@ -71,4 +71,45 @@ class NuvioEngineConfigTest {
         assertEquals(0.25f, stats.bufferProgress)
         assertEquals(1f, stats.fileProgress)
     }
+
+    @Test
+    fun torrentStatsParsingMapsNativeValues() {
+        val parsed = NuvioEngine.parseTorrentStats(
+            longArrayOf(
+                0L,
+                NuvioTorrentState.Downloading.nativeValue.toLong(),
+                12L,
+                5L,
+                40L,
+                9L,
+                1_500_000L,
+                250_000L,
+                8_000_000L,
+                1_000_000L,
+                1L,
+            ),
+        )
+        assertEquals(NuvioTorrentState.Downloading, parsed.state)
+        assertEquals(12, parsed.connectedPeers)
+        assertEquals(5, parsed.connectedSeeds)
+        assertEquals(40, parsed.knownPeers)
+        assertEquals(9, parsed.connectCandidates)
+        assertEquals(1_500_000L, parsed.downloadRateBytesPerSecond)
+        assertEquals(250_000L, parsed.uploadRateBytesPerSecond)
+        assertEquals(8_000_000L, parsed.totalPayloadDownloadBytes)
+        assertEquals(1_000_000L, parsed.totalPayloadUploadBytes)
+        assertEquals(true, parsed.hasMetadata)
+    }
+
+    @Test
+    fun torrentStatsParsingRejectsUnexpectedLengthAndMapsUnknownState() {
+        assertFailsWith<IllegalArgumentException> {
+            NuvioEngine.parseTorrentStats(longArrayOf(0L, 1L))
+        }
+        val parsed = NuvioEngine.parseTorrentStats(
+            longArrayOf(0L, 999L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
+        )
+        assertEquals(NuvioTorrentState.Unknown, parsed.state)
+        assertEquals(false, parsed.hasMetadata)
+    }
 }

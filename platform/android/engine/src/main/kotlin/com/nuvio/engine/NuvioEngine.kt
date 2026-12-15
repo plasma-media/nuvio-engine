@@ -197,6 +197,20 @@ public class NuvioEngine private constructor(
             )
         }
 
+    public suspend fun torrentStats(infoHash: String): NuvioTorrentStats =
+        withContext(dispatcher) {
+            validateTorrentId(infoHash)
+            val values = synchronized(nativeLock) {
+                ensureOpen()
+                NativeBridge.nativeGetTorrentStats(nativeHandle, infoHash)
+            }
+            require(values.size == NATIVE_TORRENT_STATS_VALUE_COUNT) {
+                "invalid native torrent stats result"
+            }
+            checkStatus(values[0].toInt())
+            parseTorrentStats(values)
+        }
+
     public suspend fun preloadStream(
         stream: NuvioStream,
         minimumContiguousBytes: Long,
@@ -433,6 +447,7 @@ public class NuvioEngine private constructor(
         private const val EVENT_POLL_INTERVAL_MILLISECONDS = 20L
         private const val NATIVE_STATS_VALUE_COUNT = 53
         private const val NATIVE_STREAM_STATS_VALUE_COUNT = 17
+        internal const val NATIVE_TORRENT_STATS_VALUE_COUNT = 11
         private const val MAXIMUM_MAGNET_BYTES = 16 * 1024
         private const val MAXIMUM_TORRENT_BYTES = 4 * 1024 * 1024
         private const val MAXIMUM_PRELOAD_BYTES = 64L * 1024L * 1024L
@@ -441,6 +456,24 @@ public class NuvioEngine private constructor(
             require((torrentId.length == 40 || torrentId.length == 64) && torrentId.all(Char::isHexDigit)) {
                 "torrent ID must be a 40- or 64-character hexadecimal hash"
             }
+        }
+
+        internal fun parseTorrentStats(values: LongArray): NuvioTorrentStats {
+            require(values.size == NATIVE_TORRENT_STATS_VALUE_COUNT) {
+                "invalid native torrent stats result"
+            }
+            return NuvioTorrentStats(
+                state = NuvioTorrentState.fromNative(values[1].toInt()),
+                connectedPeers = values[2].toInt(),
+                connectedSeeds = values[3].toInt(),
+                knownPeers = values[4].toInt(),
+                connectCandidates = values[5].toInt(),
+                downloadRateBytesPerSecond = values[6],
+                uploadRateBytesPerSecond = values[7],
+                totalPayloadDownloadBytes = values[8],
+                totalPayloadUploadBytes = values[9],
+                hasMetadata = values[10] != 0L,
+            )
         }
 
         private fun validateStreamId(streamId: String) {
