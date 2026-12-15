@@ -64,6 +64,10 @@ public:
         const std::string& stream_id,
         nuvio_engine_stream_stats& stats
     );
+    [[nodiscard]] nuvio_engine_status get_torrent_stats(
+        const std::string& torrent_id,
+        nuvio_engine_torrent_stats& stats
+    );
     [[nodiscard]] nuvio_engine_status reclaim_disk_cache(
         std::uint64_t target_bytes,
         std::uint64_t& request_id
@@ -111,6 +115,7 @@ private:
     std::mutex stats_mutex_;
     nuvio_engine_stats stats_{};
     std::unordered_map<std::string, nuvio_engine_stream_stats> stream_stats_;
+    std::unordered_map<std::string, nuvio_engine_torrent_stats> torrent_stats_;
     std::thread worker_;
     bool stopping_ = false;
     bool wake_pending_ = false;

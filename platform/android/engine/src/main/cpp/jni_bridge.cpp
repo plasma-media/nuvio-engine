@@ -557,6 +557,43 @@ Java_com_nuvio_engine_internal_NativeBridge_nativeGetStreamStats(
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_nuvio_engine_internal_NativeBridge_nativeGetTorrentStats(
+    JNIEnv* const env,
+    jobject,
+    const jlong handle,
+    jstring info_hash_value
+) {
+    std::string info_hash;
+    nuvio_engine_torrent_stats stats{};
+    nuvio_engine_torrent_stats_init(&stats);
+    const auto status = read_utf8(env, info_hash_value, info_hash)
+        ? nuvio_engine_get_torrent_stats(
+              engine_from_handle(handle),
+              info_hash.c_str(),
+              &stats
+          )
+        : static_cast<nuvio_engine_status>(NUVIO_ENGINE_STATUS_INVALID_ARGUMENT);
+    const std::array<jlong, 11> values{
+        static_cast<jlong>(status),
+        static_cast<jlong>(stats.state),
+        static_cast<jlong>(stats.connected_peers),
+        static_cast<jlong>(stats.connected_seeds),
+        static_cast<jlong>(stats.known_peers),
+        static_cast<jlong>(stats.connect_candidates),
+        static_cast<jlong>(stats.download_rate_bytes_per_second),
+        static_cast<jlong>(stats.upload_rate_bytes_per_second),
+        static_cast<jlong>(stats.total_payload_download_bytes),
+        static_cast<jlong>(stats.total_payload_upload_bytes),
+        static_cast<jlong>(stats.has_metadata != 0),
+    };
+    const auto result = env->NewLongArray(static_cast<jsize>(values.size()));
+    if (result != nullptr) {
+        env->SetLongArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_nuvio_engine_internal_NativeBridge_nativeReclaimDiskCache(
     JNIEnv* const env,
     jobject,

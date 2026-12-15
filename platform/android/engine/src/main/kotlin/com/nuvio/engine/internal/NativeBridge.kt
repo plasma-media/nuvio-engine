@@ -37,6 +37,7 @@ internal object NativeBridge {
     external fun nativeRemoveTorrent(handle: Long, torrentId: String): LongArray
     external fun nativeGetStats(handle: Long): LongArray
     external fun nativeGetStreamStats(handle: Long, streamId: String): LongArray
+    external fun nativeGetTorrentStats(handle: Long, infoHash: String): LongArray
     external fun nativeReclaimDiskCache(handle: Long, targetBytes: Long): LongArray
     external fun nativeStatusMessage(status: Int): String
     external fun nativeEngineVersion(): String

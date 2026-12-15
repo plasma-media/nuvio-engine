@@ -68,6 +68,9 @@ constexpr std::size_t stats_v1_size =
     offsetof(nuvio_engine_stats, memory_cache_entries) + sizeof(std::uint64_t);
 constexpr std::size_t stream_stats_v1_size =
     offsetof(nuvio_engine_stream_stats, delivered_bytes) + sizeof(std::uint64_t);
+constexpr std::size_t torrent_stats_v1_size =
+    offsetof(nuvio_engine_torrent_stats, reserved_0) +
+    sizeof(nuvio_engine_torrent_stats{}.reserved_0);
 
 template <typename Structure>
 bool initialize_structure(Structure* const value, const std::uint32_t struct_size) {
@@ -292,6 +295,13 @@ void nuvio_engine_stats_init_sized(
 
 void nuvio_engine_stream_stats_init_sized(
     nuvio_engine_stream_stats* const stats,
+    const std::uint32_t struct_size
+) {
+    initialize_structure(stats, struct_size);
+}
+
+void nuvio_engine_torrent_stats_init_sized(
+    nuvio_engine_torrent_stats* const stats,
     const std::uint32_t struct_size
 ) {
     initialize_structure(stats, struct_size);
@@ -665,6 +675,35 @@ nuvio_engine_status nuvio_engine_get_stream_stats(
         }
         nuvio_engine_stream_stats snapshot{};
         const auto status = engine->runtime->get_stream_stats(*normalized, snapshot);
+        if (status != NUVIO_ENGINE_STATUS_OK) {
+            return status;
+        }
+        std::memcpy(stats, &snapshot, std::min(caller_size, sizeof(snapshot)));
+        return NUVIO_ENGINE_STATUS_OK;
+    } catch (...) {
+        return NUVIO_ENGINE_STATUS_INITIALIZATION_FAILED;
+    }
+}
+
+nuvio_engine_status nuvio_engine_get_torrent_stats(
+    nuvio_engine* const engine,
+    const char* const info_hash,
+    nuvio_engine_torrent_stats* const stats
+) {
+    if (engine == nullptr || stats == nullptr) {
+        return NUVIO_ENGINE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto caller_size = static_cast<std::size_t>(stats->struct_size);
+    if (caller_size < torrent_stats_v1_size) {
+        return NUVIO_ENGINE_STATUS_INCOMPATIBLE_ABI;
+    }
+    try {
+        const auto normalized = normalize_torrent_id(info_hash);
+        if (!normalized.has_value()) {
+            return NUVIO_ENGINE_STATUS_INVALID_ARGUMENT;
+        }
+        nuvio_engine_torrent_stats snapshot{};
+        const auto status = engine->runtime->get_torrent_stats(*normalized, snapshot);
         if (status != NUVIO_ENGINE_STATUS_OK) {
             return status;
         }

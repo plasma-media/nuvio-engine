@@ -70,6 +70,34 @@ public data class NuvioStreamStats(
         get() = ratio(verifiedFileBytes, fileSize)
 }
 
+public enum class NuvioTorrentState(public val nativeValue: Int) {
+    Unknown(0),
+    CheckingFiles(1),
+    DownloadingMetadata(2),
+    Downloading(3),
+    Finished(4),
+    Seeding(5),
+    CheckingResumeData(6);
+
+    internal companion object {
+        fun fromNative(value: Int): NuvioTorrentState =
+            entries.firstOrNull { it.nativeValue == value } ?: Unknown
+    }
+}
+
+public data class NuvioTorrentStats(
+    val connectedPeers: Int = 0,
+    val connectedSeeds: Int = 0,
+    val knownPeers: Int = 0,
+    val connectCandidates: Int = 0,
+    val downloadRateBytesPerSecond: Long = 0,
+    val uploadRateBytesPerSecond: Long = 0,
+    val totalPayloadDownloadBytes: Long = 0,
+    val totalPayloadUploadBytes: Long = 0,
+    val hasMetadata: Boolean = false,
+    val state: NuvioTorrentState = NuvioTorrentState.Unknown,
+)
+
 public data class NuvioEngineStats(
     val activeTorrents: Int = 0,
     val activeStreams: Int = 0,
