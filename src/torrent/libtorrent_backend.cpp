@@ -53,7 +53,7 @@ constexpr int peer_handshake_timeout_seconds = 20;
 constexpr int peer_reconnect_floor_seconds = 4;
 constexpr int piece_request_timeout_seconds = 4;
 constexpr int request_queue_seconds = 1;
-constexpr int maximum_outstanding_requests_per_peer = 64;
+constexpr int maximum_outstanding_requests_per_peer = 500;
 constexpr int idle_session_tick_milliseconds = 500;
 // Shutdown waits at least this long after turning the mappers off so datagrams
 // to the router and queued late successes are flushed, at most the budget.
